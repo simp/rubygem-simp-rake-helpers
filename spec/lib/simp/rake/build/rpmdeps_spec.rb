@@ -27,6 +27,32 @@ describe 'Simp::Rake::Build::RpmDeps#get_version_requires' do
     end
   end
 
+  context 'with SIMP_PKG_upper_bound_recommends=yes' do
+    around(:each) do |example|
+      original = ENV.fetch('SIMP_PKG_upper_bound_recommends', nil)
+      ENV['SIMP_PKG_upper_bound_recommends'] = 'yes'
+      example.run
+    ensure
+      ENV['SIMP_PKG_upper_bound_recommends'] = original
+    end
+
+    {
+      '1.0.0' => ['Requires: pupmod-foo-bar = 1.0.0'],
+      '> 2.0.0' => ['Requires: pupmod-foo-bar > 2.0.0'],
+      '< 3.0.0' => ['Requires: pupmod-foo-bar',
+                    'Recommends: pupmod-foo-bar < 3.0.0'],
+      '>= 4.0.0 < 5.0.0' => ['Requires: pupmod-foo-bar >= 4.0.0',
+                             'Recommends: pupmod-foo-bar < 5.0.0'],
+      '5.x' => ['Requires: pupmod-foo-bar >= 5.0.0',
+                'Recommends: pupmod-foo-bar < 6.0.0'],
+      nil => ['Requires: pupmod-foo-bar']
+    }.each do |input, output|
+      it "writes the upper bound of #{input.inspect} as Recommends" do
+        expect(Simp::Rake::Build::RpmDeps.get_version_requires(pkg, input)).to eq output
+      end
+    end
+  end
+
   context 'with invalid version specifications' do
     it do
       expect {
@@ -190,6 +216,71 @@ Requires: pupmod-foo2-bar2 > 2.0.0
 EOM
       actual = File.read(requires_file)
       expect(actual).to eq expected
+    end
+  end
+
+  context 'with SIMP_PKG_upper_bound_recommends=yes' do
+    around(:each) do |example|
+      original = ENV.fetch('SIMP_PKG_upper_bound_recommends', nil)
+      ENV['SIMP_PKG_upper_bound_recommends'] = 'yes'
+      example.run
+    ensure
+      ENV['SIMP_PKG_upper_bound_recommends'] = original
+    end
+
+    it 'writes metadata.json upper bounds as Recommends' do
+      mod_dir = File.join(@tmp_dir, 'files', 'changed_name_mod')
+      Simp::Rake::Build::RpmDeps.generate_rpm_meta_files(mod_dir, rpm_metadata)
+
+      expected = <<EOM
+Obsoletes: pupmod-oldowner-changed_name_mod < 2.5.0-2016.1.obsolete
+Provides: pupmod-oldowner-changed_name_mod = 2.5.0-2016.1.obsolete
+Requires: pupmod-foo1-bar1 = 1.0.0
+Requires: pupmod-foo2-bar2 > 2.0.0
+Requires: pupmod-foo3-bar3
+Recommends: pupmod-foo3-bar3 < 3.0.0
+Requires: pupmod-foo4-bar4 >= 4.0.0
+Recommends: pupmod-foo4-bar4 < 5.0.0
+Requires: pupmod-foo5-bar5 >= 5.0.0
+Recommends: pupmod-foo5-bar5 < 6.0.0
+Requires: pupmod-foo6-bar6 >= 6.4.0
+Recommends: pupmod-foo6-bar6 < 7.0.0
+EOM
+      requires_file = File.join(mod_dir, 'build', 'rpm_metadata', 'requires')
+      expect(File.read(requires_file)).to eq expected
+    end
+
+    it 'rewrites a requires file that still holds upper bounds as Requires' do
+      mod_dir = File.join(@tmp_dir, 'files', 'unmanaged_mod')
+      ENV['SIMP_PKG_upper_bound_recommends'] = 'no'
+      Simp::Rake::Build::RpmDeps.generate_rpm_meta_files(mod_dir, rpm_metadata)
+      requires_file = File.join(mod_dir, 'build', 'rpm_metadata', 'requires')
+      expect(File.read(requires_file)).to match(%r{^Requires: pupmod-puppetlabs-stdlib < 5\.0\.0$})
+
+      ENV['SIMP_PKG_upper_bound_recommends'] = 'yes'
+      Simp::Rake::Build::RpmDeps.generate_rpm_meta_files(mod_dir, rpm_metadata)
+      content = File.read(requires_file)
+      expect(content).not_to match(%r{^Requires: \S+ <})
+      expect(content).to match(%r{^Recommends: pupmod-puppetlabs-stdlib < 5\.0\.0$})
+    end
+
+    it 'writes dependencies.yaml and external upper bounds as Recommends' do
+      mod_dir = File.join(@tmp_dir, 'files', 'managed_mod')
+      Simp::Rake::Build::RpmDeps.generate_rpm_meta_files(mod_dir, rpm_metadata)
+
+      expected = <<EOM
+Requires: pupmod-puppetlabs-stdlib >= 3.2.0
+Recommends: pupmod-puppetlabs-stdlib < 5.0.0
+Requires: pupmod-ceritsc-yum >= 0.9.6
+Recommends: pupmod-ceritsc-yum < 1.0.0
+Requires: pupmod-richardc-datacat >= 1.2.3
+Recommends: pupmod-richardc-datacat <=3.4.5
+Requires: rubygem-puppetserver-toml >= 0.1.2
+Requires: rubygem-puppetserver-blackslate >= 2.1.2.4-1
+Recommends: rubygem-puppetserver-blackslate < 2.2.0.0
+EOM
+      requires_file = File.join(mod_dir, 'build', 'rpm_metadata', 'requires')
+      expect(File.read(requires_file)).to eq expected
     end
   end
 
