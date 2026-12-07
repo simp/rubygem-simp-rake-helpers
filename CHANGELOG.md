@@ -1,3 +1,10 @@
+### 7.2.0 / 2026-12-07
+- Added
+  - `SIMP_PKG_upper_bound_recommends=yes` writes the upper bounds (`<`,
+    `<=`) of Puppet module RPM dependencies as weak `Recommends` instead of
+    `Requires`, so a newer dependency no longer blocks installing the RPM.
+    Every dependency keeps a `Requires`. Off by default
+
 ### 7.1.0 / 2026-11-25
 - Added
   - `build:auto` builds EL9 ISOs. SIMP 7 accepts EL8, EL9 and EL10 media;

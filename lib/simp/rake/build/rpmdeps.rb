@@ -8,6 +8,41 @@ module Simp::Rake; end
 module Simp::Rake::Build; end
 
 module Simp::Rake::Build::RpmDeps
+  # Set to 'yes' to write upper version bounds ('<', '<=') as weak
+  # 'Recommends' instead of 'Requires', so that a newer dependency
+  # doesn't block installing or upgrading the package
+  UPPER_BOUND_RECOMMENDS_ENV = 'SIMP_PKG_upper_bound_recommends'
+
+  # returns true if UPPER_BOUND_RECOMMENDS_ENV is set to 'yes'
+  def self.upper_bound_recommends?
+    ENV.fetch(UPPER_BOUND_RECOMMENDS_ENV, 'no') == 'yes'
+  end
+
+  # returns the RPM spec file tag for one version constraint:
+  # 'Recommends' for an upper bound when UPPER_BOUND_RECOMMENDS_ENV is
+  # 'yes', otherwise 'Requires'
+  #
+  # +constraint+:: version constraint, such as '< 2.0.0'
+  def self.dependency_tag(constraint)
+    return 'Recommends' if constraint.strip.start_with?('<') && upper_bound_recommends?
+
+    'Requires'
+  end
+
+  # returns array of RPM spec file dependency lines for pkg, one per
+  # version constraint.  When no 'Requires' line would remain (no
+  # constraints, or only upper bounds written as 'Recommends'), an
+  # unversioned 'Requires' line keeps the dependency itself hard.
+  #
+  # +pkg+:: dependency package name
+  # +constraints+:: Array of version constraints, such as
+  #   ['>= 1.0.0', '< 2.0.0']
+  def self.dependency_lines(pkg, constraints)
+    lines = constraints.map { |c| "#{dependency_tag(c)}: #{pkg} #{c}" }
+    lines.unshift("Requires: #{pkg}") if lines.none? { |l| l.start_with?('Requires:') }
+    lines
+  end
+
   # returns array of RPM spec file 'Requires' lines derived
   # from a 'metadata.json' dependency version specification.
   #
@@ -17,10 +52,8 @@ module Simp::Rake::Build::RpmDeps
   # raises SIMPRpmDepVersionException if the dependency version
   #   string cannot be parsed
   def self.get_version_requires(pkg, dep_version)
-    return ["Requires: #{pkg}"] if dep_version.nil?
-    return ["Requires: #{pkg} = #{::Regexp.last_match(1)}"] if dep_version =~ %r{^\s*(\d+\.\d+\.\d+)\s*$}
-
-    requires = []
+    return dependency_lines(pkg, []) if dep_version.nil?
+    return dependency_lines(pkg, ["= #{::Regexp.last_match(1)}"]) if dep_version =~ %r{^\s*(\d+\.\d+\.\d+)\s*$}
 
     if dep_version.include?('x')
       dep_parts = dep_version.split('.')
@@ -35,10 +68,10 @@ module Simp::Rake::Build::RpmDeps
     # metadata.json is a LOT more forgiving than the RPM spec file
     raise SIMPRpmDepVersionException unless dep_version =~ %r{^\s*(?:(?:([<>]=?)\s*(\d+\.\d+\.\d+))\s*(?:(<)\s*(\d+\.\d+\.\d+))?)\s*$}
 
-    requires << "Requires: #{pkg} #{::Regexp.last_match(1)} #{::Regexp.last_match(2)}"
-    requires << "Requires: #{pkg} #{::Regexp.last_match(3)} #{::Regexp.last_match(4)}" if ::Regexp.last_match(3)
+    constraints = ["#{::Regexp.last_match(1)} #{::Regexp.last_match(2)}"]
+    constraints << "#{::Regexp.last_match(3)} #{::Regexp.last_match(4)}" if ::Regexp.last_match(3)
 
-    requires
+    dependency_lines(pkg, constraints)
   end
 
   # Generate 'Obsoletes' lines from obsoletes_hash.
@@ -151,8 +184,7 @@ module Simp::Rake::Build::RpmDeps
 
       # Use the version specified in the config file if it exists
       if min_version || max_version
-        rpm_metadata_content << "Requires: #{pkg} #{min_version}" if min_version
-        rpm_metadata_content << "Requires: #{pkg} #{max_version}" if max_version
+        rpm_metadata_content << dependency_lines(pkg, [min_version, max_version].compact)
       else
         begin
           rpm_metadata_content << get_version_requires(pkg, dep_version)
@@ -184,10 +216,10 @@ module Simp::Rake::Build::RpmDeps
     ext_deps_list.each do |pkg_name, options|
       next if ignores.include?(pkg_name)
 
-      requires << "Requires: #{pkg_name} >= #{options[:min]}"
-      if options[:max]
-        requires << "Requires: #{pkg_name} < #{options[:max]}"
-      end
+      constraints = [">= #{options[:min]}"]
+      constraints << "< #{options[:max]}" if options[:max]
+
+      requires += dependency_lines(pkg_name, constraints)
     end
 
     requires
