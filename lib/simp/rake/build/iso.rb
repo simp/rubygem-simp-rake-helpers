@@ -148,6 +148,7 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
             raise("ERROR: no file '#{file}'") unless File.file?(file)
 
             treeinfo  = Simp::Rake::Build::Media.read_treeinfo(file)
+            dvd_repos = Simp::Rake::Build::Media.treeinfo_repositories(file)
             arch      = treeinfo['arch'] || '???'
             baseosver = treeinfo['version'] || '???'
             baseosver += '.0' if baseosver.count('.') < 1
@@ -181,24 +182,8 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
               # We're working with the new EL8+ layout, so we need to target
               # the SimpRepos subdirectory
               repo_target_dir = File.join(dir, 'SimpRepos')
-              mkdir_p(repo_target_dir, :verbose => verbose)
 
-              repos_to_overwrite = Dir.glob(File.join(reposync_location, '*'))
-                                      .delete_if { |x| !File.directory?(x) }
-                                      .map { |x| File.basename(x) }
-
-              repos_to_overwrite.each do |repo|
-                src = File.join(reposync_location, repo)
-                target = File.join(dir, repo)
-
-                if File.directory?(target)
-                  rm_rf(target, :verbose => verbose) if File.directory?(target)
-                else
-                  target = File.join(repo_target_dir, repo)
-                end
-
-                cp_r(src, target, :verbose => verbose)
-              end
+              Simp::Rake::Build::Media.copy_reposync_repos(reposync_location, dir, dvd_repos, verbose: verbose)
             else
               # Prune unwanted packages
               begin
@@ -230,6 +215,11 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
                 end
                 prune_packages(dir, ['SIMP', 'SimpRepos'], exclude_pkgs, mkrepo)
               end
+            end
+
+            missing_repos = Simp::Rake::Build::Media.missing_repos(dir, dvd_repos)
+            unless missing_repos.empty?
+              raise(Simp::Rake::Build::Media.missing_repos_error(dir, missing_repos, reposync_active ? reposync_location : nil))
             end
 
             reposync_only = (ENV.fetch('SIMP_BUILD_reposync_only', 'no') == 'yes')
