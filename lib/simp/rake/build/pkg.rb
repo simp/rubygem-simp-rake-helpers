@@ -812,7 +812,7 @@ class Simp::Rake::Build::Pkg < Rake::TaskLib
 
             begin
               rpm_version = Simp::RPM.comparable_version(new_rpm_info.version)
-              rpm_release = (new_rpm_info.release =~ %r{^(\d+)[.-_]?}) ? new_rpm_info.release.match(%r{^(\d+)[.-_]?})[1] : nil
+              rpm_release = (new_rpm_info.release =~ %r{^(\d+)[.-_]?}) ? new_rpm_info.release.match(%r{^(\d+)[.-_]?})[1].to_i : nil
               if @verbose
                 warn '        ' + [
                   "RPM version-rel: #{"#{rpm_version}-#{rpm_release}".ljust(10)}  ",

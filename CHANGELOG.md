@@ -6,6 +6,8 @@
     arguments (given 3, expected 2)` when it stages the GPG keys and RPMs
   - RPM versions and releases are compared by RPM's own ordering, so the
     release tag check is no longer skipped for tilde pre-release versions
+  - `pkg:check_published` no longer fails with `comparison of String with 1
+    failed` when the latest tag has a release, such as `1.2.3-1`
 
 ### 7.2.1 / 2026-12-08
 - Fixed
