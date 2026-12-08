@@ -24,6 +24,59 @@ module Simp::Rake::Build::Media
     ['family', 'version', 'arch'].to_h { |k| [k, h[k]&.strip] }
   end
 
+  # Returns the package repository directories at the top of an install
+  # tree, from the `repository` of each `[variant-*]` section of its
+  # `.treeinfo` file: `AppStream` and `BaseOS` on a RHEL 8 or 9 DVD.
+  # Repositories that are the tree itself (`.`) or outside it, and media
+  # without variants (EL7), are left out.
+  def self.treeinfo_repositories(file)
+    require 'puppet'
+    require 'puppet/util/inifile'
+
+    ini = Puppet::Util::IniConfig::PhysicalFile.new(file)
+    ini.read
+
+    ini.sections.select { |section| section.name.start_with?('variant-') }
+       .map { |section| section['repository'].to_s.strip }
+       .grep(%r{\A[^./][^/]*\z})
+       .uniq
+  end
+
+  # Copies each repository directory under `reposync_dir` into the unpacked
+  # install tree `dir`.
+  #
+  # A directory that the tree already has, or that is one of the vendor
+  # media's own repositories (`dvd_repos`), replaces the one at the top of
+  # the tree. `SimpRepos` replaces the tree's `SimpRepos`. Anything else is
+  # copied into `SimpRepos`.
+  #
+  # The replacements are made first, so that replacing `SimpRepos` cannot
+  # remove a repository that was just copied into it.
+  def self.copy_reposync_repos(reposync_dir, dir, dvd_repos, verbose: false)
+    require 'fileutils'
+
+    simp_repos = File.join(dir, 'SimpRepos')
+    FileUtils.mkdir_p(simp_repos, verbose: verbose)
+
+    repos = Dir.glob(File.join(reposync_dir, '*')).select { |x| File.directory?(x) }.map { |x| File.basename(x) }
+    replaced, added = repos.partition { |repo| dvd_repos.include?(repo) || File.directory?(File.join(dir, repo)) }
+
+    replaced.each do |repo|
+      FileUtils.rm_rf(File.join(dir, repo), verbose: verbose)
+      FileUtils.cp_r(File.join(reposync_dir, repo), File.join(dir, repo), verbose: verbose)
+    end
+
+    added.each do |repo|
+      FileUtils.cp_r(File.join(reposync_dir, repo), File.join(simp_repos, repo), verbose: verbose)
+    end
+  end
+
+  # Returns the repositories in `dvd_repos` that have no `repodata/repomd.xml`
+  # in the install tree `dir`
+  def self.missing_repos(dir, dvd_repos)
+    dvd_repos.reject { |repo| File.file?(File.join(dir, repo, 'repodata', 'repomd.xml')) }
+  end
+
   # The SIMP build distribution name for a `.treeinfo` family, or nil when
   # the family isn't RHEL-compatible. simp-core keeps one tree for all of
   # them, under `build/distributions/RedHat`.

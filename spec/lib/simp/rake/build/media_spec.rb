@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'fileutils'
 require 'simp/rake/build/media'
 require 'spec_helper'
 require 'tmpdir'
@@ -26,6 +27,94 @@ describe Simp::Rake::Build::Media do
         file = File.join(dir, 'treeinfo')
         File.write(file, "[tree]\narch = x86_64\n")
         expect(described_class.read_treeinfo(file)).to eq('family' => nil, 'version' => nil, 'arch' => nil)
+      end
+    end
+  end
+
+  describe '.treeinfo_repositories' do
+    it 'lists the repositories of a DVD with one directory per variant' do
+      Dir.mktmpdir do |dir|
+        file = File.join(dir, 'treeinfo')
+        File.write(file, <<~TREEINFO)
+          [general]
+          variants = AppStream,BaseOS
+
+          [variant-AppStream]
+          repository = AppStream
+
+          [variant-BaseOS]
+          repository = BaseOS
+        TREEINFO
+        expect(described_class.treeinfo_repositories(file)).to eq ['AppStream', 'BaseOS']
+      end
+    end
+
+    it('lists the repository of minimal media') do
+      expect(described_class.treeinfo_repositories(File.join(files, 'alma9'))).to eq ['Minimal']
+    end
+
+    it('leaves out repositories that are the tree itself or outside it') do
+      expect(described_class.treeinfo_repositories(File.join(files, 'rocky9'))).to eq []
+    end
+
+    it('returns nothing for media without variants') do
+      expect(described_class.treeinfo_repositories(File.join(files, 'centos7'))).to eq []
+    end
+  end
+
+  describe '.copy_reposync_repos' do
+    def repo(*path)
+      FileUtils.mkdir_p(File.join(*path, 'repodata'))
+      FileUtils.touch(File.join(*path, 'repodata', 'repomd.xml'))
+    end
+
+    around :each do |example|
+      Dir.mktmpdir do |tmp|
+        @reposync = File.join(tmp, 'reposync')
+        @tree = File.join(tmp, 'tree')
+        FileUtils.mkdir_p(@tree)
+        example.run
+      end
+    end
+
+    it 'puts the vendor repositories at the top of a tree that has none' do
+      repo(@reposync, 'AppStream')
+      repo(@reposync, 'BaseOS')
+      repo(@reposync, 'SimpRepos', 'epel')
+
+      described_class.copy_reposync_repos(@reposync, @tree, ['AppStream', 'BaseOS'])
+
+      expect(Dir.children(@tree)).to contain_exactly('AppStream', 'BaseOS', 'SimpRepos')
+      expect(Dir.children(File.join(@tree, 'SimpRepos'))).to eq ['epel']
+      expect(described_class.missing_repos(@tree, ['AppStream', 'BaseOS'])).to eq []
+    end
+
+    it 'replaces a repository the tree already has' do
+      repo(@reposync, 'BaseOS')
+      FileUtils.mkdir_p(File.join(@tree, 'BaseOS', 'Packages'))
+
+      described_class.copy_reposync_repos(@reposync, @tree, [])
+
+      expect(Dir.children(File.join(@tree, 'BaseOS'))).to eq ['repodata']
+    end
+
+    it 'keeps other repositories when it replaces SimpRepos' do
+      repo(@reposync, 'Extras')
+      repo(@reposync, 'SimpRepos', 'epel')
+
+      described_class.copy_reposync_repos(@reposync, @tree, [])
+
+      expect(Dir.children(File.join(@tree, 'SimpRepos'))).to contain_exactly('Extras', 'epel')
+    end
+  end
+
+  describe '.missing_repos' do
+    it 'names the repositories without repodata' do
+      Dir.mktmpdir do |tree|
+        FileUtils.mkdir_p(File.join(tree, 'BaseOS', 'repodata'))
+        FileUtils.touch(File.join(tree, 'BaseOS', 'repodata', 'repomd.xml'))
+
+        expect(described_class.missing_repos(tree, ['AppStream', 'BaseOS'])).to eq ['AppStream']
       end
     end
   end
