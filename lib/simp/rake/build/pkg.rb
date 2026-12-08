@@ -210,7 +210,7 @@ class Simp::Rake::Build::Pkg < Rake::TaskLib
         raise("No #{@rpm_build_metadata} files found under #{@src_dir}") if rpm_metadata.empty?
 
         rpm_metadata.each do |mf|
-          metadata = YAML.load_file(mf)
+          metadata = Simp::RPM.load_rpm_build_metadata(mf)
           rpms = metadata['rpms']
           srpms = metadata['srpms']
 

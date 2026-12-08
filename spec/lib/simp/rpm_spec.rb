@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
+require 'fileutils'
 require 'simp/rpm'
 require 'spec_helper'
+require 'tmpdir'
 
 describe Simp::RPM do
   before :all do
@@ -358,9 +360,24 @@ describe Simp::RPM do
     end
   end
 
+  describe '.load_rpm_build_metadata' do
+    it 'loads what .create_rpm_build_metadata wrote' do
+      Dir.mktmpdir do |project_dir|
+        FileUtils.mkdir_p(File.join(project_dir, 'dist'))
+        FileUtils.cp(@rpm_file, File.join(project_dir, 'dist'))
+
+        described_class.create_rpm_build_metadata(project_dir)
+        metadata = described_class.load_rpm_build_metadata(
+          File.join(project_dir, 'dist', 'logs', 'last_rpm_build_metadata.yaml'),
+        )
+
+        rpm = metadata['rpms'][File.basename(@rpm_file)]
+        expect(rpm['timestamp']).to be_a(Time)
+        expect(rpm['metadata'][:arch]).to eq('noarch')
+      end
+    end
+  end
+
   #   describe '.indent' do
-  #   end
-  #
-  #   describe '.create_rpm_build_metadata' do
   #   end
 end

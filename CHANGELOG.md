@@ -1,3 +1,9 @@
+### 7.2.1 / 2026-12-08
+- Fixed
+  - `build:auto` and `pkg:build` no longer fail on Ruby 3.1 and later with
+    `Tried to load unspecified class: Time` when reading
+    `last_rpm_build_metadata.yaml`
+
 ### 7.2.0 / 2026-12-07
 - Added
   - `SIMP_PKG_upper_bound_recommends=yes` writes the upper bounds (`<`,
