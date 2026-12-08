@@ -58,7 +58,7 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
 
         simp_version = get_simp_version
 
-        if Gem::Version.new(simp_version) < Gem::Version.new('6.4.0')
+        if Simp::RPM.comparable_version(simp_version) < Simp::RPM.comparable_version('6.4.0')
           required_rpms['noarch'] << 'simp-rsync'
         else
           required_rpms['noarch'] << 'simp-rsync-skeleton'
@@ -130,12 +130,12 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
 
           # Copy in the GPG Public Keys from @build_dir
           mkdir_p("#{destdir}/GPGKEYS")
-          ln(Dir.glob("#{@build_dir}/GPGKEYS/RPM-GPG-KEY*"), "#{destdir}/GPGKEYS", { :force => true })
+          ln(Dir.glob("#{@build_dir}/GPGKEYS/RPM-GPG-KEY*"), "#{destdir}/GPGKEYS", force: true)
 
           # Copy in the GPG Public Keys packaged by simp-gpgkeys
           simp_gpgkeys = File.join(@src_dir, 'assets', 'gpgkeys', 'GPGKEYS')
           if Dir.exist?(simp_gpgkeys)
-            ln(Dir.glob("#{simp_gpgkeys}/RPM-GPG-KEY*"), "#{destdir}/GPGKEYS", { :force => true })
+            ln(Dir.glob("#{simp_gpgkeys}/RPM-GPG-KEY*"), "#{destdir}/GPGKEYS", force: true)
           end
 
           # Copy in the auto-build RPMs
@@ -151,7 +151,7 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
               mkdir_p("#{destdir}/#{dest_type}")
 
               Dir.chdir(type) do
-                ln(Dir.glob("*.#{type}.rpm"), "#{destdir}/#{dest_type}", { :force => true })
+                ln(Dir.glob("*.#{type}.rpm"), "#{destdir}/#{dest_type}", force: true)
               end
             end
           end

@@ -360,6 +360,73 @@ describe Simp::RPM do
     end
   end
 
+  describe '.vercmp' do
+    # Expected values are from `rpm --eval '%{lua: print(rpm.vercmp(a, b))}'`
+    [
+      ['7.0.0', '7.0.0', 0],
+      ['7.0.1', '7.0.0', 1],
+      ['1.10', '1.9', 1],
+      ['1.0.0', '1.0', 1],
+      ['007', '7', 0],
+      ['7.0.0~alpha.1', '7.0.0', -1],
+      ['7.0.0~rc1', '7.0.0', -1],
+      ['7.0.0~1', '7.0.0', -1],
+      ['7.0.0~20261208', '7.0.0', -1],
+      ['7.0.0~rc.1', '7.0.0~beta.2', 1],
+      ['7.0.0~alpha.1', '7.0.0~1', -1],
+      ['7.0.0~alpha.1', '6.4.0', 1],
+      ['1.0^git1', '1.0', 1],
+      ['1.0^git1', '1.0.1', -1],
+      ['1.el8_10', '1.el8_9', 1],
+      ['1.el8_10', '1.el8', 1],
+      ['1.el10', '1.el9', 1],
+      ['1.0a', '1.0', 1],
+      ['1.1', '1.rc1', 1],
+      ['1_0', '1.0', 0],
+    ].each do |one, two, expected|
+      it "orders #{one} and #{two} as RPM does" do
+        expect(described_class.vercmp(one, two)).to eq expected
+        expect(described_class.vercmp(two, one)).to eq(-expected)
+      end
+    end
+  end
+
+  describe '.comparable_version' do
+    def version(string)
+      described_class.comparable_version(string)
+    end
+
+    it 'sorts a tilde pre-release before its release' do
+      expect(version('7.0.0~alpha.1-1.el9')).to be < version('7.0.0-1.el9')
+      expect(version('7.0.0~rc1-1.el9')).to be < version('7.0.0-1.el9')
+      expect(version('7.0.0~20261208-1.el9')).to be < version('7.0.0-1.el9')
+    end
+
+    it 'sorts a tilde pre-release after an earlier release' do
+      expect(version('7.0.0~alpha.1-1.el9')).to be > version('6.4.0')
+    end
+
+    it 'compares the release when the versions match' do
+      expect(version('6.6.0-2.el8')).to be > version('6.6.0-1.el8')
+      expect(version('6.6.1-1.el8')).to be > version('6.6.0-2.el8')
+      expect(version('6.6.0-1.el8_10')).to be > version('6.6.0-1.el8_9')
+    end
+
+    it 'ignores the release when one side has none' do
+      expect(version('6.4.0-1.el8')).to eq version('6.4.0')
+    end
+
+    it 'fails without a version' do
+      expect { version('') }.to raise_error(ArgumentError)
+    end
+  end
+
+  describe '#package_newer?' do
+    it 'compares against a tilde pre-release' do
+      expect(@rpm_obj.newer?('testpackage-1~rc1-0.noarch.rpm')).to be true
+    end
+  end
+
   describe '.load_rpm_build_metadata' do
     it 'loads what .create_rpm_build_metadata wrote' do
       Dir.mktmpdir do |project_dir|
