@@ -119,6 +119,28 @@ describe Simp::Rake::Build::Media do
     end
   end
 
+  describe '.missing_repos_error' do
+    it 'says where to add a repository missing from the reposync directory' do
+      message = described_class.missing_repos_error('/iso', ['Minimal'], '/yum_data/reposync')
+
+      expect(message).to include("'/iso' has no package repository for Minimal.")
+      expect(message).to include("Add '/yum_data/reposync/Minimal', or build from install media")
+    end
+
+    it 'names every missing repository' do
+      message = described_class.missing_repos_error('/iso', ['AppStream', 'BaseOS'], '/yum_data/reposync')
+
+      expect(message).to include("Add '/yum_data/reposync/AppStream' and '/yum_data/reposync/BaseOS',")
+    end
+
+    it 'points at the install media when no reposync directory was used' do
+      message = described_class.missing_repos_error('/iso', ['BaseOS'])
+
+      expect(message).to include('has no package repository for BaseOS.')
+      expect(message).to include('Check that the install media was unpacked completely.')
+    end
+  end
+
   describe '.baseos' do
     ['Red Hat Enterprise Linux', 'AlmaLinux', 'Rocky Linux', 'CentOS', 'CentOS Stream', 'Oracle Linux Server'].each do |family|
       it("maps #{family} to RedHat") { expect(described_class.baseos(family)).to eq 'RedHat' }

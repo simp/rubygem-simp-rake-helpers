@@ -77,6 +77,21 @@ module Simp::Rake::Build::Media
     dvd_repos.reject { |repo| File.file?(File.join(dir, repo, 'repodata', 'repomd.xml')) }
   end
 
+  # The error for an install tree `dir` whose `.treeinfo` names repositories
+  # (`missing`) that it doesn't have. `reposync_dir` is the reposync directory
+  # the repositories were copied from, or nil when none was used.
+  def self.missing_repos_error(dir, missing, reposync_dir = nil)
+    fix = if reposync_dir
+            "Add #{missing.map { |repo| "'#{File.join(reposync_dir, repo)}'" }.join(' and ')}, " \
+              "or build from install media whose .treeinfo matches the repositories in '#{reposync_dir}'."
+          else
+            'Check that the install media was unpacked completely.'
+          end
+
+    "ERROR: '#{dir}' has no package repository for #{missing.join(', ')}. " \
+      "The install media's .treeinfo points the installer at #{(missing.size == 1) ? 'it' : 'them'}. #{fix}"
+  end
+
   # The SIMP build distribution name for a `.treeinfo` family, or nil when
   # the family isn't RHEL-compatible. simp-core keeps one tree for all of
   # them, under `build/distributions/RedHat`.

@@ -219,7 +219,7 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
 
             missing_repos = Simp::Rake::Build::Media.missing_repos(dir, dvd_repos)
             unless missing_repos.empty?
-              raise("ERROR: '#{dir}' has no package repository for #{missing_repos.join(', ')}")
+              raise(Simp::Rake::Build::Media.missing_repos_error(dir, missing_repos, reposync_active ? reposync_location : nil))
             end
 
             reposync_only = (ENV.fetch('SIMP_BUILD_reposync_only', 'no') == 'yes')
