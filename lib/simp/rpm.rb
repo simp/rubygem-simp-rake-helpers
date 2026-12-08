@@ -255,7 +255,7 @@ module Simp
       end
 
       begin
-        Gem::Version.new(full_version(package)) > Gem::Version.new(other_full_version)
+        Simp::RPM.comparable_version(full_version(package)) > Simp::RPM.comparable_version(other_full_version)
       rescue ArgumentError, NoMethodError
         raise("Could not compare RPMs '#{rpm_name(package)}' and '#{other_rpm}'")
       end
@@ -491,6 +491,35 @@ module Simp
           fh.puts(last_build.to_yaml)
         end
       end
+    end
+
+    # An RPM version, with or without a release, that can be compared
+    #
+    # RPM marks a pre-release with a tilde (`7.0.0~alpha.1`), which
+    # Gem::Version rejects, and Gem::Version reads the release of
+    # `7.0.0-1` as a pre-release. So the version and the release are
+    # compared separately, version first. The release only counts when
+    # both sides have one.
+    ComparableVersion = Struct.new(:version, :release) do
+      include Comparable
+
+      def <=>(other)
+        by_version = version <=> other.version
+        return by_version unless by_version.zero? && release && other.release
+
+        release <=> other.release
+      end
+    end
+
+    # @returns a ComparableVersion for an RPM `version` or `version-release`
+    # @fails with ArgumentError if either part is not a valid version
+    def self.comparable_version(rpm_version)
+      version, release = rpm_version.to_s.split('-', 2)
+
+      ComparableVersion.new(
+        Gem::Version.new(version.to_s.tr('~', '.')),
+        release && Gem::Version.new(release),
+      )
     end
 
     # Loads a metadata file written by create_rpm_build_metadata

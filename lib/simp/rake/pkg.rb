@@ -314,12 +314,12 @@ class Simp::Rake::Pkg < Rake::TaskLib
             }.max_by do |x|
               # Sort by the full version of the package and return the one
               # with the highest version
-              Gem::Version.new(x.full_version)
+              Simp::RPM.comparable_version(x.full_version)
             end
 
             if latest_rpm && (
-              Gem::Version.new(latest_rpm.full_version) >=
-              Gem::Version.new(@spec_info.full_version)
+              Simp::RPM.comparable_version(latest_rpm.full_version) >=
+              Simp::RPM.comparable_version(@spec_info.full_version)
             )
               latest_rpm.rpm_name
             else

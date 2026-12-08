@@ -1,3 +1,8 @@
+### 7.2.2 / 2026-12-08
+- Fixed
+  - `build:auto` no longer fails with `Malformed version number string` when
+    an RPM has a tilde pre-release version, such as `7.0.0~alpha.1`
+
 ### 7.2.1 / 2026-12-08
 - Fixed
   - `build:auto` and `pkg:build` no longer fail on Ruby 3.1 and later with

@@ -58,7 +58,7 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
 
         simp_version = get_simp_version
 
-        if Gem::Version.new(simp_version) < Gem::Version.new('6.4.0')
+        if Simp::RPM.comparable_version(simp_version) < Simp::RPM.comparable_version('6.4.0')
           required_rpms['noarch'] << 'simp-rsync'
         else
           required_rpms['noarch'] << 'simp-rsync-skeleton'

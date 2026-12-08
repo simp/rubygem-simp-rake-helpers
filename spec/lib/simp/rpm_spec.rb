@@ -360,6 +360,45 @@ describe Simp::RPM do
     end
   end
 
+  describe '.comparable_version' do
+    def version(string)
+      described_class.comparable_version(string)
+    end
+
+    it 'sorts a tilde pre-release before its release' do
+      expect(version('7.0.0~alpha.1-1.el9')).to be < version('7.0.0-1.el9')
+      expect(version('7.0.0~rc1-1.el9')).to be < version('7.0.0-1.el9')
+    end
+
+    it 'sorts a tilde pre-release after an earlier release' do
+      expect(version('7.0.0~alpha.1-1.el9')).to be > version('6.4.0')
+    end
+
+    it 'orders pre-releases' do
+      expect(version('7.0.0~alpha.1')).to be < version('7.0.0~alpha.2')
+      expect(version('7.0.0~alpha.2')).to be < version('7.0.0~rc1')
+    end
+
+    it 'compares the release when the versions match' do
+      expect(version('6.6.0-2.el8')).to be > version('6.6.0-1.el8')
+      expect(version('6.6.1-1.el8')).to be > version('6.6.0-2.el8')
+    end
+
+    it 'ignores the release when one side has none' do
+      expect(version('6.4.0-1.el8')).to eq version('6.4.0')
+    end
+
+    it 'fails on a version that is not one' do
+      expect { version('not a version') }.to raise_error(ArgumentError)
+    end
+  end
+
+  describe '#package_newer?' do
+    it 'compares against a tilde pre-release' do
+      expect(@rpm_obj.newer?('testpackage-1~rc1-0.noarch.rpm')).to be true
+    end
+  end
+
   describe '.load_rpm_build_metadata' do
     it 'loads what .create_rpm_build_metadata wrote' do
       Dir.mktmpdir do |project_dir|
