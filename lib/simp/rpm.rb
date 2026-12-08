@@ -500,7 +500,12 @@ module Simp
     def self.load_rpm_build_metadata(metadata_file)
       require 'yaml'
 
-      YAML.safe_load(File.read(metadata_file), permitted_classes: [Symbol, Time], aliases: true)
+      YAML.safe_load(
+        File.read(metadata_file),
+        permitted_classes: [Symbol, Time],
+        aliases: true,
+        filename: metadata_file,
+      )
     end
 
     # Returns the version of RPM installed on the system

@@ -211,10 +211,10 @@ class Simp::Rake::Build::Pkg < Rake::TaskLib
 
         rpm_metadata.each do |mf|
           metadata = Simp::RPM.load_rpm_build_metadata(mf)
-          rpms = metadata['rpms']
-          srpms = metadata['srpms']
+          raise("No RPMs listed in #{mf}") unless metadata.is_a?(Hash) && metadata['rpms'].is_a?(Hash) && !metadata['rpms'].empty?
 
-          raise("No RPMs found at #{rpm_dir}") if rpms.nil? || rpms.empty?
+          rpms = metadata['rpms']
+          srpms = metadata['srpms'] || {}
 
           have_signed_rpm = false
           Dir.chdir(rpm_dir) do
