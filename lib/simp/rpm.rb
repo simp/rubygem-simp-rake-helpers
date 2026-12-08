@@ -493,6 +493,21 @@ module Simp
       end
     end
 
+    # Loads a metadata file written by create_rpm_build_metadata
+    #
+    # The file holds Symbol keys and Time values, which a plain YAML load
+    # rejects from Psych 4 (Ruby 3.1) on.
+    def self.load_rpm_build_metadata(metadata_file)
+      require 'yaml'
+
+      YAML.safe_load(
+        File.read(metadata_file),
+        permitted_classes: [Symbol, Time],
+        aliases: true,
+        filename: metadata_file,
+      )
+    end
+
     # Returns the version of RPM installed on the system
     def self.version
       `rpm --version`.strip.split.last
