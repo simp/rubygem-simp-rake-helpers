@@ -130,12 +130,12 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
 
           # Copy in the GPG Public Keys from @build_dir
           mkdir_p("#{destdir}/GPGKEYS")
-          ln(Dir.glob("#{@build_dir}/GPGKEYS/RPM-GPG-KEY*"), "#{destdir}/GPGKEYS", { :force => true })
+          ln(Dir.glob("#{@build_dir}/GPGKEYS/RPM-GPG-KEY*"), "#{destdir}/GPGKEYS", force: true)
 
           # Copy in the GPG Public Keys packaged by simp-gpgkeys
           simp_gpgkeys = File.join(@src_dir, 'assets', 'gpgkeys', 'GPGKEYS')
           if Dir.exist?(simp_gpgkeys)
-            ln(Dir.glob("#{simp_gpgkeys}/RPM-GPG-KEY*"), "#{destdir}/GPGKEYS", { :force => true })
+            ln(Dir.glob("#{simp_gpgkeys}/RPM-GPG-KEY*"), "#{destdir}/GPGKEYS", force: true)
           end
 
           # Copy in the auto-build RPMs
@@ -151,7 +151,7 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
               mkdir_p("#{destdir}/#{dest_type}")
 
               Dir.chdir(type) do
-                ln(Dir.glob("*.#{type}.rpm"), "#{destdir}/#{dest_type}", { :force => true })
+                ln(Dir.glob("*.#{type}.rpm"), "#{destdir}/#{dest_type}", force: true)
               end
             end
           end

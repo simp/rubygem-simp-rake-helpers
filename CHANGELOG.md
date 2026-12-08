@@ -2,6 +2,8 @@
 - Fixed
   - `build:auto` no longer fails with `Malformed version number string` when
     an RPM has a tilde pre-release version, such as `7.0.0~alpha.1`
+  - `tar:build` no longer fails on Ruby 3.0 and later with `wrong number of
+    arguments (given 3, expected 2)` when it stages the GPG keys and RPMs
 
 ### 7.2.1 / 2026-12-08
 - Fixed
