@@ -493,33 +493,89 @@ module Simp
       end
     end
 
+    # Compares two RPM version (or release) strings the way RPM does
+    #
+    # This is RPM's own `rpmvercmp` ordering, which `Gem::Version` does not
+    # follow: a tilde sorts before everything, so `7.0.0~rc1` is older than
+    # `7.0.0`; a caret sorts after the version it follows; any other
+    # punctuation, such as the underscore in `1.el8_10`, only separates
+    # segments; and a number is newer than a word.
+    #
+    # @returns -1, 0 or 1
+    def self.vercmp(one, two)
+      one = one.to_s
+      two = two.to_s
+
+      until one.empty? && two.empty?
+        one = one.sub(%r{\A[^[:alnum:]~^]+}, '')
+        two = two.sub(%r{\A[^[:alnum:]~^]+}, '')
+
+        if one.start_with?('~') || two.start_with?('~')
+          return 1 unless one.start_with?('~')
+          return -1 unless two.start_with?('~')
+        elsif one.start_with?('^') || two.start_with?('^')
+          return -1 if one.empty?
+          return 1 if two.empty?
+          return 1 unless one.start_with?('^')
+          return -1 unless two.start_with?('^')
+        else
+          break if one.empty? || two.empty?
+
+          numeric = one.match?(%r{\A\d})
+          segment = numeric ? %r{\A\d+} : %r{\A[[:alpha:]]+}
+          one_segment = one[segment]
+          two_segment = two[segment]
+
+          # A number is newer than a word
+          return (numeric ? 1 : -1) unless two_segment
+
+          compared = if numeric
+                       one_segment.to_i <=> two_segment.to_i
+                     else
+                       one_segment <=> two_segment
+                     end
+          return compared unless compared.zero?
+
+          one = one[one_segment.length..]
+          two = two[two_segment.length..]
+          next
+        end
+
+        one = one[1..]
+        two = two[1..]
+      end
+
+      return 0 if one.empty? && two.empty?
+
+      one.empty? ? -1 : 1
+    end
+
     # An RPM version, with or without a release, that can be compared
     #
-    # RPM marks a pre-release with a tilde (`7.0.0~alpha.1`), which
-    # Gem::Version rejects, and Gem::Version reads the release of
-    # `7.0.0-1` as a pre-release. So the version and the release are
-    # compared separately, version first. The release only counts when
-    # both sides have one.
+    # The version is compared first, and the release only when both sides
+    # have one, each with RPM's ordering (see `vercmp`).
     ComparableVersion = Struct.new(:version, :release) do
       include Comparable
 
       def <=>(other)
-        by_version = version <=> other.version
+        by_version = Simp::RPM.vercmp(version, other.version)
         return by_version unless by_version.zero? && release && other.release
 
-        release <=> other.release
+        Simp::RPM.vercmp(release, other.release)
+      end
+
+      def to_s
+        [version, release].compact.join('-')
       end
     end
 
     # @returns a ComparableVersion for an RPM `version` or `version-release`
-    # @fails with ArgumentError if either part is not a valid version
+    # @fails with ArgumentError if there is no version
     def self.comparable_version(rpm_version)
-      version, release = rpm_version.to_s.split('-', 2)
+      version, release = rpm_version.to_s.strip.split('-', 2)
+      raise ArgumentError, "No RPM version in '#{rpm_version}'" if version.to_s.empty?
 
-      ComparableVersion.new(
-        Gem::Version.new(version.to_s.tr('~', '.')),
-        release && Gem::Version.new(release),
-      )
+      ComparableVersion.new(version, release)
     end
 
     # Loads a metadata file written by create_rpm_build_metadata

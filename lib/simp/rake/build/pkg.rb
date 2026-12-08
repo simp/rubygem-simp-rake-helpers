@@ -811,7 +811,7 @@ class Simp::Rake::Build::Pkg < Rake::TaskLib
             latest_tag.gsub!(%r{^simp-|^simp6.0.0-|-post1$}, '')
 
             begin
-              rpm_version = Gem::Version.new(new_rpm_info.version)
+              rpm_version = Simp::RPM.comparable_version(new_rpm_info.version)
               rpm_release = (new_rpm_info.release =~ %r{^(\d+)[.-_]?}) ? new_rpm_info.release.match(%r{^(\d+)[.-_]?})[1] : nil
               if @verbose
                 warn '        ' + [
@@ -831,7 +831,12 @@ class Simp::Rake::Build::Pkg < Rake::TaskLib
                 # Gem::Version interprets an RPM-style release suffix like
                 # `1.2.3-4` as `1.2.3.pre.4`, which is *less* than `1.2.3`.
                 # So we compare SemVer first, then relver numbers if needed
-                latest_tag_version = Gem::Version.new(latest_tag.sub(%r{-\d+$}, ''))
+                #
+                # A SemVer pre-release tag, such as `7.0.0-alpha.1`, is the
+                # RPM version `7.0.0~alpha.1`
+                raise ArgumentError unless latest_tag.match?(%r{\A\d})
+
+                latest_tag_version = Simp::RPM.comparable_version(latest_tag.sub(%r{-\d+$}, '').tr('-', '~'))
                 latest_tag_release = (latest_tag =~ %r{-(\d+)$}) ? latest_tag.match(%r{-(\d+)$})[1].to_i : nil
                 if @verbose
                   warn '        ' + [

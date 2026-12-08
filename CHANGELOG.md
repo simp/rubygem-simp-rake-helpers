@@ -4,6 +4,8 @@
     an RPM has a tilde pre-release version, such as `7.0.0~alpha.1`
   - `tar:build` no longer fails on Ruby 3.0 and later with `wrong number of
     arguments (given 3, expected 2)` when it stages the GPG keys and RPMs
+  - RPM versions and releases are compared by RPM's own ordering, so the
+    release tag check is no longer skipped for tilde pre-release versions
 
 ### 7.2.1 / 2026-12-08
 - Fixed
