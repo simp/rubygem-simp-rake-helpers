@@ -118,7 +118,9 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
           - SIMP_BUILD_update_packages => Automatically update any necessary packages in the packages.yaml file [Default: false]
           - SIMP_BUILD_verbose         => 'yes' enables verbose reporting. [Default: 'no']
           - SIMP_BUILD_signing_key     => The name of the GPG key to use to sign packages. [Default: 'dev']
-          - SIMP_BUILD_reposync_only   => 'yes' skips unpacking the locally-build tarball so that you only get items from the reposync directory (if present)
+          - SIMP_BUILD_reposync_only   => 'yes' takes every package and the GPG keys from the reposync directory.
+                                          No component repositories are checked out, no SIMP RPMs are built or
+                                          signed and no development GPG key is created.
       EOM
 
       task :auto, [:iso_paths,
@@ -255,7 +257,10 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
           # --------------------
           puts
           puts '=' * 80
-          if do_checkout && !tarball
+          if reposync_only
+            puts '#### skipping sub repository checkout (because `SIMP_BUILD_reposync_only=yes`)'
+            puts
+          elsif do_checkout && !tarball
             puts '## Checking out subrepositories'
             puts
             puts '     (skip with `SIMP_BUILD_checkout=no`)'
@@ -305,6 +310,7 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
           else
             puts '=' * 80
             puts '#### Running tar:build'
+            puts '     (no RPMs are built because `SIMP_BUILD_reposync_only=yes`)' if reposync_only
             puts '=' * 80
 
             # Horrible state passing magic vars

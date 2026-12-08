@@ -1,6 +1,7 @@
 #!/usr/bin/rake -T
 # frozen_string_literal: true
 
+require 'shellwords'
 require 'simp/rake/build/constants'
 
 module Simp; end
@@ -29,9 +30,46 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
         end
       end
 
+      # With SIMP_BUILD_reposync_only=yes the ISO's SIMP packages come from
+      # the reposync directory, so none are built here.
+      def reposync_only?
+        ENV.fetch('SIMP_BUILD_reposync_only', 'no') == 'yes'
+      end
+
+      # The RPMs named `<name>-<version>` among the packages the ISO gets
+      def find_rpms(name)
+        if reposync_only?
+          Dir.glob(File.join(@build_dir, 'yum_data', 'reposync', '**', "#{name}-[0-9]*.rpm"))
+        else
+          Dir.glob(File.join(@build_dir, 'SIMP', 'RPMS', '*', "#{name}-[0-9]*.rpm"))
+        end
+      end
+
+      # Unpacks the GPG keys shipped by the newest simp-gpgkeys RPM in the
+      # reposync directory into `dest`, so that the keys on the ISO are the
+      # ones in the package on the ISO.
+      def copy_reposync_gpgkeys(dest)
+        gpgkeys_rpm = find_rpms('simp-gpgkeys').max do |a, b|
+          Simp::RPM.comparable_version(Simp::RPM.new(a).full_version) <=>
+            Simp::RPM.comparable_version(Simp::RPM.new(b).full_version)
+        end
+        raise('Error: Could not find the simp-gpgkeys RPM in the reposync directory') unless gpgkeys_rpm
+
+        Dir.mktmpdir do |dir|
+          Dir.chdir(dir) do
+            `rpm2cpio #{gpgkeys_rpm.shellescape} | cpio -u --quiet -id './usr/share/simp/GPGKEYS/RPM-GPG-KEY*' 2>&1`
+          end
+
+          keys = Dir.glob(File.join(dir, 'usr', 'share', 'simp', 'GPGKEYS', 'RPM-GPG-KEY*'))
+          raise("Error: Could not find any GPG keys in #{gpgkeys_rpm}") if keys.empty?
+
+          cp(keys, dest)
+        end
+      end
+
       def get_simp_version
-        simp_rpm = Dir.glob("#{@build_dir}/SIMP/RPMS/*/simp-[0-9]*.rpm").max_by { |f| File.mtime(f) }
-        raise('Could not find simp main RPM in output directory!') unless simp_rpm
+        simp_rpm = find_rpms('simp').max_by { |f| File.mtime(f) }
+        raise("Could not find simp main RPM in #{reposync_only? ? 'the reposync' : 'output'} directory!") unless simp_rpm
 
         simp_version = Simp::RPM.new(simp_rpm).full_version
 
@@ -64,6 +102,19 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
           required_rpms['noarch'] << 'simp-rsync-skeleton'
           required_rpms['noarch'] << 'simp-environment-skeleton'
           required_rpms['noarch'] << 'simp-selinux-policy'
+        end
+
+        if reposync_only?
+          failures = required_rpms.values.flatten.select { |pkg| find_rpms(pkg).empty? }
+
+          unless failures.empty?
+            msg = ['Error: Could not find the following packages in the reposync directory:'] +
+                  failures.map { |pkg| "  * #{pkg}" }
+
+            raise(msg.join("\n"))
+          end
+
+          next
         end
 
         rpm_dir = File.join(@build_dir, 'SIMP', 'RPMS')
@@ -99,8 +150,17 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
       #             * :key - What key to use for signing the RPMs
       #             * :docs - Whether or not to build the documentation
       #         EOM
-      task :build, [:key, :docs] => ['pkg:build', 'pkg:checksig', 'tar:validate'] do |t, args|
+      #
+      #           With SIMP_BUILD_reposync_only=yes, no RPMs are built or
+      #           signed and the tarball holds only the ISO's other files.
+      task :build, [:key, :docs] => [:prep] do |t, args|
         args.with_defaults(:docs => 'true')
+
+        unless reposync_only?
+          Rake::Task['pkg:build'].invoke(args.docs, args.key)
+          Rake::Task['pkg:checksig'].invoke
+        end
+        Rake::Task['tar:validate'].invoke
 
         target_dists = if $tarball_tgt
                          ['simp6']
@@ -128,30 +188,37 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
 
           Simp::RPM.copy_wo_vcs(@dvd_src, '.', base_dir)
 
+          # An earlier build from source may have left its development key
+          rm_f(Dir.glob("#{base_dir}/RPM-GPG-KEY-SIMP-Dev")) if reposync_only?
+
           # Copy in the GPG Public Keys from @build_dir
           mkdir_p("#{destdir}/GPGKEYS")
           ln(Dir.glob("#{@build_dir}/GPGKEYS/RPM-GPG-KEY*"), "#{destdir}/GPGKEYS", force: true)
 
           # Copy in the GPG Public Keys packaged by simp-gpgkeys
           simp_gpgkeys = File.join(@src_dir, 'assets', 'gpgkeys', 'GPGKEYS')
-          if Dir.exist?(simp_gpgkeys)
+          if reposync_only?
+            copy_reposync_gpgkeys("#{destdir}/GPGKEYS")
+          elsif Dir.exist?(simp_gpgkeys)
             ln(Dir.glob("#{simp_gpgkeys}/RPM-GPG-KEY*"), "#{destdir}/GPGKEYS", force: true)
           end
 
           # Copy in the auto-build RPMs
-          Dir.chdir("#{@build_dir}/SIMP/RPMS") do
-            Dir.glob('*').each do |type|
-              dest_type = type
-              next unless File.directory?(type)
+          unless reposync_only?
+            Dir.chdir("#{@build_dir}/SIMP/RPMS") do
+              Dir.glob('*').each do |type|
+                dest_type = type
+                next unless File.directory?(type)
 
-              if %r{i.*86}.match?(type)
-                dest_type = 'i386'
-              end
+                if %r{i.*86}.match?(type)
+                  dest_type = 'i386'
+                end
 
-              mkdir_p("#{destdir}/#{dest_type}")
+                mkdir_p("#{destdir}/#{dest_type}")
 
-              Dir.chdir(type) do
-                ln(Dir.glob("*.#{type}.rpm"), "#{destdir}/#{dest_type}", force: true)
+                Dir.chdir(type) do
+                  ln(Dir.glob("*.#{type}.rpm"), "#{destdir}/#{dest_type}", force: true)
+                end
               end
             end
           end
@@ -163,9 +230,9 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
           if pdfs.empty?
             # If we don't have PDFs in the directory, yank them out of the
             # RPM itself!
-            simp_doc_rpm = Dir.glob("#{@build_dir}/SIMP/RPMS/*/simp-doc*.rpm").last
+            simp_doc_rpm = find_rpms('simp-doc').last
             unless simp_doc_rpm
-              raise(StandardError, 'Error: Could not find simp-doc*.rpm in the build, something went very wrong')
+              raise(StandardError, "Error: Could not find simp-doc*.rpm in the #{reposync_only? ? 'reposync directory' : 'build'}, something went very wrong")
             end
 
             Dir.mktmpdir do |dir|

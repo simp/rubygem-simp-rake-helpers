@@ -1,3 +1,10 @@
+### 7.2.3 / 2026-12-08
+- Fixed
+  - `build:auto` with `SIMP_BUILD_reposync_only=yes` no longer checks out the
+    component repositories, builds and signs every SIMP RPM, or creates a
+    development GPG key and puts it on the ISO. The required packages and the
+    GPG keys are taken from the reposync directory instead
+
 ### 7.2.2 / 2026-12-08
 - Fixed
   - `build:auto` no longer fails with `Malformed version number string` when
