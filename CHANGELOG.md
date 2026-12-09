@@ -2,8 +2,13 @@
 - Fixed
   - `build:auto` with `SIMP_BUILD_reposync_only=yes` no longer checks out the
     component repositories, builds and signs every SIMP RPM, or creates a
-    development GPG key and puts it on the ISO. The required packages and the
-    GPG keys are taken from the reposync directory instead
+    development GPG key and puts it on the ISO. The required packages, the
+    GPG keys and the PDF docs are taken from the reposync directory instead
+  - `tar:build` now shows why the `simp-doc` RPM could not be unpacked,
+    instead of reporting that it holds no PDFs
+  - `build:auto` with `SIMP_BUILD_reposync_only=yes` always makes the DVD
+    overlay tarball again, so that a tarball left by a build from source
+    cannot put that build's GPG keys on the ISO
 
 ### 7.2.2 / 2026-12-08
 - Fixed

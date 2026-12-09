@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 require 'open3'
+require 'tempfile'
 require 'simp/rake/build/constants'
 
 module Simp; end
@@ -39,15 +40,17 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
       # The RPMs named `<name>-<version>` among the packages the ISO gets
       def find_rpms(name)
         if reposync_only?
+          # A mirror can hold source RPMs, which are not installable packages
           Dir.glob(File.join(@build_dir, 'yum_data', 'reposync', '**', "#{name}-[0-9]*.rpm"))
+             .reject { |f| f.end_with?('.src.rpm') }
         else
           Dir.glob(File.join(@build_dir, 'SIMP', 'RPMS', '*', "#{name}-[0-9]*.rpm"))
         end
       end
 
-      # The newest RPM named `<name>-<version>`, by RPM version.  A reposync
-      # directory can hold several versions of a package, and neither file
-      # times nor file names put them in version order.
+      # The newest RPM named `<name>-<version>` in the reposync directory, by
+      # RPM version.  It can hold several versions of a package, and neither
+      # file times nor file names put them in version order.
       def newest_rpm(name)
         find_rpms(name).max_by { |f| Simp::RPM.comparable_version(Simp::RPM.new(f).full_version) }
       end
@@ -60,6 +63,20 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
         raise("Environment not suitable: Unable to find directory '#{dir}'") unless File.directory?(dir)
       end
 
+      # Unpacks the files of `rpm` that match the cpio `pattern` into `dir`.
+      # Not through a shell, so that a failure of either command is seen.
+      def unpack_rpm(rpm, pattern, dir)
+        errors = Tempfile.new('unpack-errors')
+        statuses = Open3.pipeline(
+          ['rpm2cpio', rpm],
+          ['cpio', '-u', '--quiet', '-id', pattern],
+          chdir: dir, err: errors,
+        )
+        raise("Error: Could not unpack #{rpm}:\n#{File.read(errors.path)}") unless statuses.all?(&:success?)
+      ensure
+        errors&.close!
+      end
+
       # Unpacks the GPG keys shipped by the newest simp-gpgkeys RPM in the
       # reposync directory into `dest`, so that the keys on the ISO are the
       # ones in the package on the ISO.
@@ -68,16 +85,7 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
         raise('Error: Could not find the simp-gpgkeys RPM in the reposync directory') unless gpgkeys_rpm
 
         Dir.mktmpdir do |dir|
-          # Not through a shell, so that a failure of either command is seen
-          errors = File.join(dir, 'unpack-errors')
-          statuses = File.open(errors, 'a') do |log|
-            Open3.pipeline(
-              ['rpm2cpio', gpgkeys_rpm],
-              ['cpio', '-u', '--quiet', '-id', './usr/share/simp/GPGKEYS/RPM-GPG-KEY*'],
-              chdir: dir, err: log,
-            )
-          end
-          raise("Error: Could not unpack #{gpgkeys_rpm}:\n#{File.read(errors)}") unless statuses.all?(&:success?)
+          unpack_rpm(gpgkeys_rpm, './usr/share/simp/GPGKEYS/RPM-GPG-KEY*', dir)
 
           keys = Dir.glob(File.join(dir, 'usr', 'share', 'simp', 'GPGKEYS', 'RPM-GPG-KEY*'))
           raise("Error: Could not find any GPG keys in #{gpgkeys_rpm}") if keys.empty?
@@ -93,7 +101,7 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
       end
 
       def get_simp_version
-        simp_rpm = newest_rpm('simp')
+        simp_rpm = reposync_only? ? newest_rpm('simp') : find_rpms('simp').max_by { |f| File.mtime(f) }
         raise("Could not find simp main RPM in #{reposync_only? ? 'the reposync' : 'output'} directory!") unless simp_rpm
 
         simp_version = Simp::RPM.new(simp_rpm).full_version
@@ -253,18 +261,21 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
           next unless args.docs.casecmp('true').zero?
 
           # Finally, the PDF docs if they exist.
-          pdfs = Dir.glob("#{@src_dir}/doc/pdf/*")
+          # In reposync-only mode they come from the simp-doc RPM on the ISO,
+          # not from a checkout left by an earlier build from source.
+          pdfs = reposync_only? ? [] : Dir.glob("#{@src_dir}/doc/pdf/*")
           if pdfs.empty?
             # If we don't have PDFs in the directory, yank them out of the
             # RPM itself!
-            simp_doc_rpm = newest_rpm('simp-doc')
+            simp_doc_rpm = reposync_only? ? newest_rpm('simp-doc') : find_rpms('simp-doc').last
             unless simp_doc_rpm
               raise(StandardError, "Error: Could not find simp-doc*.rpm in the #{reposync_only? ? 'reposync directory' : 'build'}, something went very wrong")
             end
 
             Dir.mktmpdir do |dir|
+              unpack_rpm(simp_doc_rpm, './usr/share/doc/simp-*/pdf/SIMP*.pdf', dir)
+
               Dir.chdir(dir) do
-                `rpm2cpio #{simp_doc_rpm} | cpio -u --quiet --warning none -ivd ./usr/share/doc/simp-*/pdf/SIMP*.pdf 2>&1 > /dev/null`
                 pdf_docs = Dir.glob('usr/share/doc/simp-*/pdf/*.pdf')
 
                 if pdf_docs.empty?

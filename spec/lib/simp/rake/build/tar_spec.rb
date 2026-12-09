@@ -57,9 +57,9 @@ describe Simp::Rake::Build::Tar do
       calls
     end
 
-    def run_build
+    def run_build(docs = 'false')
       Dir.chdir(@base_dir) do
-        Rake::Task['tar:build'].invoke('dev', 'false')
+        Rake::Task['tar:build'].invoke('dev', docs)
       end
 
       `tar -tzf #{$tarball_tgt}`.lines.map(&:chomp)
@@ -146,6 +146,33 @@ describe Simp::Rake::Build::Tar do
         end
       end
 
+      it 'reports the failure when the simp-doc RPM cannot be unpacked' do
+        FileUtils.cp(rpm_file, File.join(reposync_dir, 'simp-doc-1-0.noarch.rpm'))
+        # Lets the simp-gpgkeys RPM through and fails on the simp-doc RPM
+        real_rpm2cpio = `command -v rpm2cpio`.chomp
+
+        Dir.mktmpdir do |bin_dir|
+          File.write(File.join(bin_dir, 'rpm2cpio'), <<~SCRIPT)
+            #!/bin/sh
+            case "$1" in *simp-doc*) echo 'rpm2cpio is broken' >&2; exit 1;; esac
+            exec #{real_rpm2cpio} "$@"
+          SCRIPT
+          FileUtils.chmod(0o755, File.join(bin_dir, 'rpm2cpio'))
+          saved_path = ENV.fetch('PATH')
+          ENV['PATH'] = "#{bin_dir}:#{saved_path}"
+
+          expect { run_build('true') }.to raise_error(RuntimeError, %r{Could not unpack .*simp-doc-1-0\.noarch\.rpm:\nrpm2cpio is broken})
+        ensure
+          ENV['PATH'] = saved_path
+        end
+      end
+
+      it 'fails when the simp-doc RPM holds no PDFs' do
+        FileUtils.cp(rpm_file, File.join(reposync_dir, 'simp-doc-1-0.noarch.rpm'))
+
+        expect { run_build('true') }.to raise_error(StandardError, %r{Could not find any PDFs in the simp-doc RPM})
+      end
+
       it 'fails when the DVD directory has no kickstarts' do
         FileUtils.rm_r(File.join(tar.instance_variable_get(:@dvd_src), 'ks'))
 
@@ -188,6 +215,19 @@ describe Simp::Rake::Build::Tar do
         end
       end
 
+      it 'does not count a source RPM as a required package' do
+        FileUtils.mv(File.join(reposync_dir, 'simp-utils-1-0.noarch.rpm'), File.join(reposync_dir, 'simp-utils-1-0.src.rpm'))
+
+        expect { run_build }.to raise_error(RuntimeError, %r{reposync directory:\n  \* simp-utils$})
+      end
+
+      it 'does not take the PDFs from a checkout left by an earlier build' do
+        FileUtils.mkdir_p(File.join(@base_dir, 'src', 'doc', 'pdf'))
+        FileUtils.touch(File.join(@base_dir, 'src', 'doc', 'pdf', 'SIMP-checkout.pdf'))
+
+        expect { run_build('true') }.to raise_error(StandardError, %r{Could not find simp-doc\*\.rpm in the reposync directory})
+      end
+
       it 'fails when the reposync directory lacks a required package' do
         FileUtils.rm(File.join(reposync_dir, 'simp-utils-1-0.noarch.rpm'))
 
@@ -198,6 +238,23 @@ describe Simp::Rake::Build::Tar do
     context 'without SIMP_BUILD_reposync_only' do
       before :each do
         allow(Rake::Task['tar:validate']).to receive(:invoke)
+      end
+
+      it 'takes the version from the simp RPM built last' do
+        rpms_dir = File.join(build_dir, 'SIMP', 'RPMS', 'noarch')
+        stale = File.join(rpms_dir, 'simp-2-0.noarch.rpm')
+        built = File.join(rpms_dir, 'simp-1-0.noarch.rpm')
+        FileUtils.cp(rpm_file, stale)
+        FileUtils.cp(rpm_file, built)
+        FileUtils.touch(stale, mtime: Time.now - 60)
+        allow(Simp::RPM).to receive(:new).and_call_original
+        allow(Simp::RPM).to receive(:new).with(stale).and_return(instance_double(Simp::RPM, full_version: '2-0'))
+        saved_version = ENV.fetch('SIMP_BUILD_version', nil)
+        Rake::Task['tar:prep'].invoke
+
+        expect(tar.get_simp_version).to eq('1-0')
+      ensure
+        ENV['SIMP_BUILD_version'] = saved_version
       end
 
       it 'builds and checks the RPMs first' do
