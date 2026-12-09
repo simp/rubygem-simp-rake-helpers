@@ -105,7 +105,7 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
           - SIMP_BUILD_staging_dir     => Path to stage big build assets
                                           [Default: './SIMP_ISO_STAGING']
           - SIMP_BUILD_rm_staging_dir  => 'no' do not forcibly remove the staging dir before starting
-          - SIMP_BUILD_overlay         => 'no' uses an existing DVD overlay if found
+          - SIMP_BUILD_overlay         => 'no' uses an existing DVD overlay if found (never with SIMP_BUILD_reposync_only)
           - SIMP_BUILD_force_dirty     => 'yes' tries to checks out subrepos even if dirty
           - SIMP_BUILD_docs            => 'yes' builds & includes documentation
           - SIMP_BUILD_checkout        => 'no' will skip the git repo checkouts
@@ -118,7 +118,11 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
           - SIMP_BUILD_update_packages => Automatically update any necessary packages in the packages.yaml file [Default: false]
           - SIMP_BUILD_verbose         => 'yes' enables verbose reporting. [Default: 'no']
           - SIMP_BUILD_signing_key     => The name of the GPG key to use to sign packages. [Default: 'dev']
-          - SIMP_BUILD_reposync_only   => 'yes' skips unpacking the locally-build tarball so that you only get items from the reposync directory (if present)
+          - SIMP_BUILD_reposync_only   => 'yes' takes every package from the reposync directory, and the GPG keys
+                                          from its simp-gpgkeys RPM plus any in the build's GPGKEYS directory.
+                                          No component repositories are checked out, no SIMP RPMs are built or
+                                          signed and no development GPG key is created.  The DVD overlay is always
+                                          made again.
       EOM
 
       task :auto, [:iso_paths,
@@ -190,38 +194,7 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
           $simp6_clean_dirs << staging_dir
           $simp6_clean_dirs << overlay_dir
 
-          if File.exist?(tar_file)
-            if prompt
-              valid_entry = false
-              until valid_entry
-                puts("Existing tar file found at #{tar_file}")
-                print('Do you want to overwrite it? (y|N): ')
-
-                resp = $stdin.gets.chomp
-
-                if resp.empty? || (resp =~ %r{^(n|N)})
-                  tarball = tar_file
-                  valid_entry = true
-                elsif %r{^(y|Y)}.match?(resp)
-                  tarball = false
-                  valid_entry = true
-
-                  if verbose
-                    warn("Notice: Overwriting existing tarball at #{tar_file}")
-                    warn('Notice: PRESS CTRL-C WITHIN 5 SECONDS TO CANCEL')
-                  end
-
-                  sleep(5)
-                else
-                  puts("Invalid input: '#{resp}', please try again")
-                end
-              end
-            else
-              unless build_overlay
-                tarball = tar_file
-              end
-            end
-          end
+          tarball = existing_overlay_tarball(tar_file, reposync_only, prompt, build_overlay, verbose)
 
           if tarball
             do_docs     = false
@@ -255,7 +228,10 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
           # --------------------
           puts
           puts '=' * 80
-          if do_checkout && !tarball
+          if reposync_only
+            puts '#### skipping sub repository checkout (because `SIMP_BUILD_reposync_only=yes`)'
+            puts
+          elsif do_checkout && !tarball
             puts '## Checking out subrepositories'
             puts
             puts '     (skip with `SIMP_BUILD_checkout=no`)'
@@ -305,6 +281,7 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
           else
             puts '=' * 80
             puts '#### Running tar:build'
+            puts '     (no RPMs are built because `SIMP_BUILD_reposync_only=yes`)' if reposync_only
             puts '=' * 80
 
             # Horrible state passing magic vars
@@ -459,6 +436,43 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
 
           exit(1)
         end
+      end
+    end
+
+    # The existing overlay tarball to reuse, or false to build a new one.
+    # A reposync-only build never reuses one: a tarball from a build from
+    # source holds that build's GPG keys, its development key among them,
+    # and nothing is built in this mode, so making it again is quick.
+    def existing_overlay_tarball(tar_file, reposync_only, prompt, build_overlay, verbose)
+      return false unless File.exist?(tar_file)
+
+      if reposync_only
+        puts("Existing tar file found at #{tar_file}")
+        puts('It will be overwritten (because `SIMP_BUILD_reposync_only=yes`)')
+        return false
+      end
+
+      return (build_overlay ? false : tar_file) unless prompt
+
+      loop do
+        puts("Existing tar file found at #{tar_file}")
+        print('Do you want to overwrite it? (y|N): ')
+
+        resp = $stdin.gets.chomp
+
+        return tar_file if resp.empty? || resp =~ %r{^(n|N)}
+
+        if %r{^(y|Y)}.match?(resp)
+          if verbose
+            warn("Notice: Overwriting existing tarball at #{tar_file}")
+            warn('Notice: PRESS CTRL-C WITHIN 5 SECONDS TO CANCEL')
+          end
+
+          sleep(5)
+          return false
+        end
+
+        puts("Invalid input: '#{resp}', please try again")
       end
     end
 
