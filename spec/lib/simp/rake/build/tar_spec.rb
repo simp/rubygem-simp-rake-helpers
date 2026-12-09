@@ -154,7 +154,7 @@ describe Simp::Rake::Build::Tar do
       it 'reports the failure when the simp-doc RPM cannot be unpacked' do
         FileUtils.cp(rpm_file, File.join(reposync_dir, 'simp-doc-1-0.noarch.rpm'))
         # Lets the simp-gpgkeys RPM through and fails on the simp-doc RPM
-        real_rpm2cpio = `command -v rpm2cpio`.chomp
+        real_rpm2cpio = ENV.fetch('PATH').split(File::PATH_SEPARATOR).map { |d| File.join(d, 'rpm2cpio') }.find { |f| File.executable?(f) }
 
         Dir.mktmpdir do |bin_dir|
           File.write(File.join(bin_dir, 'rpm2cpio'), <<~SCRIPT)
