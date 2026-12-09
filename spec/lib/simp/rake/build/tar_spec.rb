@@ -124,6 +124,70 @@ describe Simp::Rake::Build::Tar do
         expect { run_build }.to raise_error(RuntimeError, %r{Could not find any GPG keys in .*simp-gpgkeys-1-0\.noarch\.rpm})
       end
 
+      it 'leaves a key of the same name in the build directory unchanged' do
+        build_key = File.join(build_dir, 'GPGKEYS', 'RPM-GPG-KEY-fixture-1')
+        File.write(build_key, 'from the build directory')
+
+        run_build
+
+        expect(File.read(build_key)).to eq('from the build directory')
+      end
+
+      it 'reports the failure when the simp-gpgkeys RPM cannot be unpacked' do
+        Dir.mktmpdir do |bin_dir|
+          File.write(File.join(bin_dir, 'rpm2cpio'), "#!/bin/sh\necho 'rpm2cpio is broken' >&2\nexit 1\n")
+          FileUtils.chmod(0o755, File.join(bin_dir, 'rpm2cpio'))
+          saved_path = ENV.fetch('PATH')
+          ENV['PATH'] = "#{bin_dir}:#{saved_path}"
+
+          expect { run_build }.to raise_error(RuntimeError, %r{Could not unpack .*simp-gpgkeys-1-0\.noarch\.rpm:\nrpm2cpio is broken})
+        ensure
+          ENV['PATH'] = saved_path
+        end
+      end
+
+      it 'fails when the DVD directory has no kickstarts' do
+        FileUtils.rm_r(File.join(tar.instance_variable_get(:@dvd_src), 'ks'))
+
+        expect { run_build }.to raise_error(RuntimeError, %r{Unable to find directory '.*/ks'})
+      end
+
+      context 'with several versions of a package in the reposync directory' do
+        # The fixture RPMs are all version 1, so the versions are given here
+        def stub_rpm_version(file, version)
+          allow(Simp::RPM).to receive(:new).with(file).and_return(instance_double(Simp::RPM, full_version: version))
+        end
+
+        before :each do
+          allow(Simp::RPM).to receive(:new).and_call_original
+        end
+
+        it 'takes the version from the newest simp RPM, not the one downloaded last' do
+          older = File.join(reposync_dir, 'simp-0.9-0.noarch.rpm')
+          newer = File.join(reposync_dir, 'simp-0.10-0.noarch.rpm')
+          FileUtils.rm(File.join(reposync_dir, 'simp-1-0.noarch.rpm'))
+          FileUtils.cp(rpm_file, newer)
+          FileUtils.cp(rpm_file, older)
+          FileUtils.touch(older, mtime: Time.now + 60)
+          stub_rpm_version(older, '0.9-0')
+          stub_rpm_version(newer, '0.10-0')
+          ENV['SIMP_BUILD_version'] = nil
+
+          run_build
+
+          expect(ENV.fetch('SIMP_BUILD_version')).to eq('0.10-0')
+        end
+
+        it 'takes the GPG keys from the newest simp-gpgkeys RPM' do
+          # Holds no keys, so the build fails if this one is picked
+          older = File.join(reposync_dir, 'simp-gpgkeys-0.9-0.noarch.rpm')
+          FileUtils.cp(rpm_file, older)
+          stub_rpm_version(older, '0.9-0')
+
+          expect(run_build).to include('./SIMP/GPGKEYS/RPM-GPG-KEY-fixture-1')
+        end
+      end
+
       it 'fails when the reposync directory lacks a required package' do
         FileUtils.rm(File.join(reposync_dir, 'simp-utils-1-0.noarch.rpm'))
 

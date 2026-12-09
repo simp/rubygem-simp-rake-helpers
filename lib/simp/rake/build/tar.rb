@@ -1,7 +1,7 @@
 #!/usr/bin/rake -T
 # frozen_string_literal: true
 
-require 'shellwords'
+require 'open3'
 require 'simp/rake/build/constants'
 
 module Simp; end
@@ -45,30 +45,55 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
         end
       end
 
+      # The newest RPM named `<name>-<version>`, by RPM version.  A reposync
+      # directory can hold several versions of a package, and neither file
+      # times nor file names put them in version order.
+      def newest_rpm(name)
+        find_rpms(name).max_by { |f| Simp::RPM.comparable_version(Simp::RPM.new(f).full_version) }
+      end
+
+      # Stops the build when the DVD directory has no kickstarts, since the
+      # tarball would make an ISO that cannot install.  `pkg:build` checks
+      # the DVD directory in a build from source.
+      def check_dvd_src
+        dir = File.join(@dvd_src, 'ks')
+        raise("Environment not suitable: Unable to find directory '#{dir}'") unless File.directory?(dir)
+      end
+
       # Unpacks the GPG keys shipped by the newest simp-gpgkeys RPM in the
       # reposync directory into `dest`, so that the keys on the ISO are the
       # ones in the package on the ISO.
       def copy_reposync_gpgkeys(dest)
-        gpgkeys_rpm = find_rpms('simp-gpgkeys').max do |a, b|
-          Simp::RPM.comparable_version(Simp::RPM.new(a).full_version) <=>
-            Simp::RPM.comparable_version(Simp::RPM.new(b).full_version)
-        end
+        gpgkeys_rpm = newest_rpm('simp-gpgkeys')
         raise('Error: Could not find the simp-gpgkeys RPM in the reposync directory') unless gpgkeys_rpm
 
         Dir.mktmpdir do |dir|
-          Dir.chdir(dir) do
-            `rpm2cpio #{gpgkeys_rpm.shellescape} | cpio -u --quiet -id './usr/share/simp/GPGKEYS/RPM-GPG-KEY*' 2>&1`
+          # Not through a shell, so that a failure of either command is seen
+          errors = File.join(dir, 'unpack-errors')
+          statuses = File.open(errors, 'a') do |log|
+            Open3.pipeline(
+              ['rpm2cpio', gpgkeys_rpm],
+              ['cpio', '-u', '--quiet', '-id', './usr/share/simp/GPGKEYS/RPM-GPG-KEY*'],
+              chdir: dir, err: log,
+            )
           end
+          raise("Error: Could not unpack #{gpgkeys_rpm}:\n#{File.read(errors)}") unless statuses.all?(&:success?)
 
           keys = Dir.glob(File.join(dir, 'usr', 'share', 'simp', 'GPGKEYS', 'RPM-GPG-KEY*'))
           raise("Error: Could not find any GPG keys in #{gpgkeys_rpm}") if keys.empty?
 
-          cp(keys, dest)
+          # `dest` can hold hard links to the keys in the build directory.
+          # Remove a key of the same name first, so that the copy does not
+          # write through the link into that file.
+          keys.each do |key|
+            rm_f(File.join(dest, File.basename(key)))
+            cp(key, dest)
+          end
         end
       end
 
       def get_simp_version
-        simp_rpm = find_rpms('simp').max_by { |f| File.mtime(f) }
+        simp_rpm = newest_rpm('simp')
         raise("Could not find simp main RPM in #{reposync_only? ? 'the reposync' : 'output'} directory!") unless simp_rpm
 
         simp_version = Simp::RPM.new(simp_rpm).full_version
@@ -156,7 +181,9 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
       task :build, [:key, :docs] => [:prep] do |t, args|
         args.with_defaults(:docs => 'true')
 
-        unless reposync_only?
+        if reposync_only?
+          check_dvd_src
+        else
           Rake::Task['pkg:build'].invoke(args.docs, args.key)
           Rake::Task['pkg:checksig'].invoke
         end
@@ -230,7 +257,7 @@ class Simp::Rake::Build::Tar < Rake::TaskLib
           if pdfs.empty?
             # If we don't have PDFs in the directory, yank them out of the
             # RPM itself!
-            simp_doc_rpm = find_rpms('simp-doc').last
+            simp_doc_rpm = newest_rpm('simp-doc')
             unless simp_doc_rpm
               raise(StandardError, "Error: Could not find simp-doc*.rpm in the #{reposync_only? ? 'reposync directory' : 'build'}, something went very wrong")
             end

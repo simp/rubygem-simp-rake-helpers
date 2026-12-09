@@ -118,7 +118,8 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
           - SIMP_BUILD_update_packages => Automatically update any necessary packages in the packages.yaml file [Default: false]
           - SIMP_BUILD_verbose         => 'yes' enables verbose reporting. [Default: 'no']
           - SIMP_BUILD_signing_key     => The name of the GPG key to use to sign packages. [Default: 'dev']
-          - SIMP_BUILD_reposync_only   => 'yes' takes every package and the GPG keys from the reposync directory.
+          - SIMP_BUILD_reposync_only   => 'yes' takes every package from the reposync directory, and the GPG keys
+                                          from its simp-gpgkeys RPM plus any in the build's GPGKEYS directory.
                                           No component repositories are checked out, no SIMP RPMs are built or
                                           signed and no development GPG key is created.
       EOM
