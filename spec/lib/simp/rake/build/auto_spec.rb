@@ -12,6 +12,10 @@ describe Simp::Rake::Build::Auto do
   around :each do |example|
     saved_application = Rake.application
     Rake.application = Rake::Application.new
+    # The build classes read the version from a spec file, which needs a dist
+    # that a host without RPM-based packaging does not have
+    saved_dist = ENV.fetch('SIMP_RPM_dist', nil)
+    ENV['SIMP_RPM_dist'] = '.el9'
 
     Dir.mktmpdir do |base_dir|
       @base_dir = base_dir
@@ -20,6 +24,7 @@ describe Simp::Rake::Build::Auto do
     end
   ensure
     Rake.application = saved_application
+    ENV['SIMP_RPM_dist'] = saved_dist
   end
 
   describe '#existing_overlay_tarball' do
