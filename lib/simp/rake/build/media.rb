@@ -24,6 +24,21 @@ module Simp::Rake::Build::Media
     ['family', 'version', 'arch'].to_h { |k| [k, h[k]&.strip] }
   end
 
+  # Returns the `[general]` family, version and arch (see `read_treeinfo`) of
+  # the `.treeinfo` file in the ISO image `iso`, read with the `isoinfo`
+  # executable. Returns nil when the image has no `.treeinfo` file or cannot
+  # be read.
+  def self.iso_treeinfo(iso, isoinfo = 'isoinfo')
+    require 'shellwords'
+    require 'tmpdir'
+
+    Dir.mktmpdir do |tmp|
+      file = File.join(tmp, 'treeinfo')
+      system("#{isoinfo} -R -x /.treeinfo -i #{Shellwords.escape(iso)} > #{Shellwords.escape(file)} 2>/dev/null")
+      read_treeinfo(file) unless File.empty?(file)
+    end
+  end
+
   # Returns the package repository directories at the top of an install
   # tree, from the `repository` of each `[variant-*]` section of its
   # `.treeinfo` file: `AppStream` and `BaseOS` on a RHEL 8 or 9 DVD.

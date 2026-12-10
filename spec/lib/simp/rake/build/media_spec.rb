@@ -31,6 +31,32 @@ describe Simp::Rake::Build::Media do
     end
   end
 
+  describe '.iso_treeinfo' do
+    it 'returns nil for a file that is not an ISO image' do
+      expect(described_class.iso_treeinfo(__FILE__)).to be_nil
+    end
+
+    it 'returns nil when isoinfo is not available' do
+      expect(described_class.iso_treeinfo(__FILE__, '/nonexistent/isoinfo')).to be_nil
+    end
+
+    iso_tools = ['isoinfo', 'xorrisofs'].all? do |cmd|
+      ENV.fetch('PATH', '').split(File::PATH_SEPARATOR).any? { |dir| File.executable?(File.join(dir, cmd)) }
+    end
+
+    it 'reads the .treeinfo of an ISO image', if: iso_tools do
+      Dir.mktmpdir do |tmp|
+        tree = File.join(tmp, 'tree')
+        iso  = File.join(tmp, "it's a dvd.iso")
+        FileUtils.mkdir_p(tree)
+        FileUtils.cp(File.join(files, 'alma9'), File.join(tree, '.treeinfo'))
+        system('xorrisofs', '-quiet', '-r', '-o', iso, tree, exception: true)
+
+        expect(described_class.iso_treeinfo(iso)).to eq('family' => 'AlmaLinux', 'version' => '9', 'arch' => 'x86_64')
+      end
+    end
+  end
+
   describe '.treeinfo_repositories' do
     it 'lists the repositories of a DVD with one directory per variant' do
       Dir.mktmpdir do |dir|

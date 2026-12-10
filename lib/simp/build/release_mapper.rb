@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'yaml'
+require 'simp/rake/build/media'
 
 module Simp; end
 
@@ -13,17 +14,32 @@ module Simp::Build
   # `build/distributions/<distro>/<version>/<arch>/`) and matches a set of
   # candidate ISO files against the flavors known for the target release.
   #
+  # An ISO that isn't listed is still accepted when its `.treeinfo` file says
+  # it is install media for one of those flavors (see
+  # `#get_flavor_from_treeinfo`), so that any RHEL-compatible DVD of the
+  # right major version and architecture can be built from.
+  #
   # Absorbed from the `simp-build-helpers` gem, which is no longer maintained
   # as a separate project.
   class ReleaseMapper
     attr_accessor :do_checksums, :verbose
 
-    def initialize(target_release, mappings_file, do_checksums = false)
+    # @param target_release [String] SIMP release to build (e.g., '7.X')
+    # @param mappings_file  [String] path to a `release_mappings.yaml`
+    # @param do_checksums   [Boolean] verify the checksums of listed ISOs
+    # @param os_version     [String] version of the OS distribution being
+    #   built (e.g., '9'), for ISOs identified by `.treeinfo`. Defaults to
+    #   each flavor's `os_version`.
+    # @param arch           [String] architecture being built (e.g.,
+    #   'x86_64'), for ISOs identified by `.treeinfo`. Any, when nil.
+    def initialize(target_release, mappings_file, do_checksums = false, os_version: nil, arch: nil)
       @target_release   = target_release
       @mappings_file    = mappings_file
       @release_mappings = YAML.load_file(mappings_file)
       @target_data      = get_release_mappings_for_target(@target_release, @release_mappings)
       @do_checksums     = do_checksums
+      @os_version       = os_version
+      @arch             = arch
       @verbose          = false
     end
 
@@ -62,8 +78,83 @@ module Simp::Build
     # the flavor and the matched ISOs.  If they didn't match any known distros,
     # return nil
     #
+    # ISOs listed in the mappings file are matched first, by size (and by
+    # checksum when enabled). When none match, the ISOs are identified by
+    # their `.treeinfo` (see `#get_flavor_from_treeinfo`).
+    #
     # Some of the `isos` lists might be superfluous
     def get_flavor(isos)
+      get_listed_flavor(isos) || get_flavor_from_treeinfo(isos)
+    end
+
+    def autoscan_unpack_list(paths_string)
+      iso_paths = sanitize_iso_list(paths_string)
+
+      if iso_paths.empty?
+        raise SIMPBuildException,
+              "ERROR: No suitable ISOs found for target release '#{@target_release}' in '#{paths_string}'.\n\n" \
+              "## Recognized SIMP ISOs for '#{@target_release}':\n\n#{recognized_isos}\n\n"
+      end
+
+      unpack_files = get_flavor(iso_paths)
+
+      if unpack_files.nil?
+        raise SIMPBuildException,
+              "ERROR: No flavors for target release '#{@target_release}' found in '#{paths_string}'.\n\n" \
+              "## Recognized SIMP ISOs for '#{@target_release}':\n\n#{recognized_isos(detailed: true)}\n\n" \
+              "An ISO that is not listed is recognized when its .treeinfo says it is install media for\n" \
+              "one of these flavors, at the major version and architecture being built.\n\n"
+      end
+
+      unpack_files
+    end
+
+    # Given a list of isos: find the one that is install media for one of the
+    # target_release's flavors, going by its `.treeinfo`:
+    #
+    #   - the family is one SIMP builds as that flavor (e.g., Oracle Linux
+    #     and AlmaLinux as `RedHat`),
+    #   - the major version is that of the OS distribution being built, and
+    #   - the architecture is the one being built, when that is known.
+    #
+    # Returns the flavor's Hash with the ISO and with the `os_version`
+    # (major.minor) from the `.treeinfo`, or nil when no ISO matches. Flavors
+    # that need more than one ISO are never matched this way.
+    #
+    # @raise [SIMPBuildException] when more than one ISO matches
+    def get_flavor_from_treeinfo(isos)
+      matches = isos.sort.filter_map do |iso|
+        info   = Simp::Rake::Build::Media.iso_treeinfo(iso) or next
+        flavor = Simp::Rake::Build::Media.baseos(info['family'])
+        data   = @target_data['flavors'][flavor] or next
+        next unless data['isos'].size == 1
+
+        version = info['version'].to_s.split('.')
+        major   = (@os_version || data['os_version']).to_s.split('.').first
+        next unless major && version.first == major
+        next unless @arch.nil? || info['arch'] == @arch
+
+        puts "=== '#{iso}' is #{info['family']} #{info['version']} #{info['arch']} install media" if @verbose
+
+        data.merge({ 'flavor' => flavor, 'isos' => [iso], 'os_version' => [major, version[1] || '0'].join('.') })
+      end
+
+      if matches.size > 1
+        list = matches.map { |x| "  - #{x['isos'].first}\n" }.join
+
+        raise SIMPBuildException,
+              "ERROR: More than one ISO is install media for target release '#{@target_release}':\n\n#{list}\n" \
+              "Give the path of the one to build from.\n\n"
+      end
+
+      matches.first
+    end
+
+    private
+
+    # The flavor whose ISOs listed in the mappings file are all in `isos`,
+    # matched by size, and by checksum when enabled or when sizes repeat.
+    def get_listed_flavor(isos)
       iso_sizes   = isos.map { |iso| [iso, File.size(iso)] }.sort.to_h
       result      = false
       result_isos = []
@@ -104,28 +195,6 @@ module Simp::Build
 
       @target_data['flavors'][result].merge({ 'flavor' => result, 'isos' => result_isos })
     end
-
-    def autoscan_unpack_list(paths_string)
-      iso_paths = sanitize_iso_list(paths_string)
-
-      if iso_paths.empty?
-        raise SIMPBuildException,
-              "ERROR: No suitable ISOs found for target release '#{@target_release}' in '#{paths_string}'.\n\n" \
-              "## Recognized SIMP ISOs for '#{@target_release}':\n\n#{recognized_isos}\n\n"
-      end
-
-      unpack_files = get_flavor(iso_paths)
-
-      if unpack_files.nil?
-        raise SIMPBuildException,
-              "ERROR: No flavors for target release '#{@target_release}' found in '#{paths_string}'.\n\n" \
-              "## Recognized SIMP ISOs for '#{@target_release}':\n\n#{recognized_isos(detailed: true)}\n\n"
-      end
-
-      unpack_files
-    end
-
-    private
 
     # Formatted list of the ISOs known for the target release, for use in error
     # messages.  When `detailed` is set, each ISO's expected size and checksum

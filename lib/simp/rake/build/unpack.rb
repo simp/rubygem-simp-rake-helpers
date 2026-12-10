@@ -3,7 +3,6 @@
 require 'ruby-progressbar'
 require 'simp/rake/build/constants'
 require 'simp/rake/build/media'
-require 'tmpdir'
 
 module Simp; end
 module Simp::Rake; end
@@ -59,11 +58,7 @@ class Simp::Rake::Build::Unpack < Rake::TaskLib
         raise 'Error: The file provided is not a valid ISO.'
 
       # Identify the media from its .treeinfo
-      treeinfo = Dir.mktmpdir do |tmp|
-        file = File.join(tmp, 'treeinfo')
-        system("#{iso_info} -R -x /.treeinfo -i '#{iso_path}' > '#{file}' 2>/dev/null")
-        Simp::Rake::Build::Media.read_treeinfo(file) unless File.empty?(file)
-      end
+      treeinfo = Simp::Rake::Build::Media.iso_treeinfo(iso_path, iso_info)
       baseos = Simp::Rake::Build::Media.baseos(treeinfo && treeinfo['family'])
 
       pieces = File.basename(iso_path, '.iso').split('-')
