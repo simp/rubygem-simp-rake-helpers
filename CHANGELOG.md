@@ -3,7 +3,9 @@
   - `build:auto` accepts install media that `release_mappings.yaml` does not
     list, when the ISO's `.treeinfo` says it is a RHEL-compatible
     distribution (such as Oracle Linux or AlmaLinux) of the major version and
-    architecture being built. Listed ISOs are still matched first
+    architecture being built. Listed ISOs are still matched first. An ISO
+    that is not listed has no checksum to verify it by, so it is not accepted
+    when checksums are enabled
 
 ### 7.2.3 / 2026-12-08
 - Fixed

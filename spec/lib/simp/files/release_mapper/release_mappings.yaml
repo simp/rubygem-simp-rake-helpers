@@ -23,6 +23,18 @@ simp_releases:
             checksum: '698352c6b47a8a3cab47f2e1ee73722e25797511357787461a2b9e43dbb84ac2'
         build_command: 'bundle exec rake <something-or-other>[CentOS-7-x86_64-DVD-1503-01.iso]'
         mock_cfg:      'epel-7-x86_64.cfg'
+  4.9.X:
+    flavors:
+      RedHat:
+        isos:
+          - name:     'rhel-server-6.9-x86_64-dvd1.iso'
+            size:     1001
+            checksum: '0000000000000000000000000000000000000000000000000000000000000001'
+          - name:     'rhel-server-6.9-x86_64-dvd2.iso'
+            size:     1002
+            checksum: '0000000000000000000000000000000000000000000000000000000000000002'
+        build_command: 'bundle exec rake build:auto'
+        mock_cfg:      'epel-6-x86_64.cfg'
   4.2.X:
     flavors:
       CentOS:

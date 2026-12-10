@@ -24,10 +24,11 @@ module Simp::Rake::Build::Media
     ['family', 'version', 'arch'].to_h { |k| [k, h[k]&.strip] }
   end
 
-  # Returns the `[general]` family, version and arch (see `read_treeinfo`) of
+  # Returns the `[general]` family, version and arch (see `read_treeinfo`)
+  # and the `repositories` (see `treeinfo_repositories`) of
   # the `.treeinfo` file in the ISO image `iso`, read with the `isoinfo`
-  # executable. Returns nil when the image has no `.treeinfo` file or cannot
-  # be read.
+  # executable. Returns nil when the image has no `.treeinfo` file, or when
+  # the image or its `.treeinfo` file cannot be read.
   def self.iso_treeinfo(iso, isoinfo = 'isoinfo')
     require 'shellwords'
     require 'tmpdir'
@@ -35,8 +36,26 @@ module Simp::Rake::Build::Media
     Dir.mktmpdir do |tmp|
       file = File.join(tmp, 'treeinfo')
       system("#{isoinfo} -R -x /.treeinfo -i #{Shellwords.escape(iso)} > #{Shellwords.escape(file)} 2>/dev/null")
-      read_treeinfo(file) unless File.empty?(file)
+      next if File.empty?(file)
+
+      read_treeinfo(file).merge('repositories' => treeinfo_repositories(file))
+    rescue Puppet::Util::IniConfig::IniParseError
+      nil
     end
+  end
+
+  # Whether the ISO image `iso` is vendor install media with the package
+  # repositories that its `.treeinfo` names (`repositories`, from
+  # `iso_treeinfo`): each has a `repodata/repomd.xml` in the image, and the
+  # image has no `SimpRepos` directory. Boot-only images and ISOs that SIMP
+  # built carry a vendor `.treeinfo` too, and are not install media.
+  def self.iso_install_media?(iso, repositories, isoinfo = 'isoinfo')
+    require 'shellwords'
+
+    toc = `#{isoinfo} -R -f -i #{Shellwords.escape(iso)} 2>/dev/null`.split("\n")
+    return false if repositories.to_a.empty? || toc.any? { |entry| entry.start_with?('/SimpRepos/') }
+
+    repositories.all? { |repo| toc.include?("/#{repo}/repodata/repomd.xml") }
   end
 
   # Returns the package repository directories at the top of an install

@@ -148,11 +148,13 @@ describe Simp::Build::ReleaseMapper do
   describe '#get_flavor_from_treeinfo' do
     let(:media) { Simp::Rake::Build::Media }
     let(:unlisted) { iso_paths['c67-64-1'] }
-    let(:oracle7) { { 'family' => 'Oracle Linux Server', 'version' => '7.9', 'arch' => 'x86_64' } }
+    let(:oracle7) do
+      { 'family' => 'Oracle Linux Server', 'version' => '7.9', 'arch' => 'x86_64', 'repositories' => ['BaseOS'] }
+    end
     let(:mapper) { described_class.new('5.1.X', mappings_path, os_version: '7', arch: 'x86_64') }
 
     before(:each) do
-      allow(media).to receive(:iso_treeinfo).and_return(nil)
+      allow(media).to receive_messages(iso_treeinfo: nil, iso_install_media?: true)
     end
 
     it 'accepts an unlisted ISO of a RHEL-compatible family, major version and arch' do
@@ -184,6 +186,7 @@ describe Simp::Build::ReleaseMapper do
       'another major version' => { 'version' => '8.10' },
       'another architecture' => { 'arch' => 'aarch64' },
       'a family that is not RHEL-compatible' => { 'family' => 'Fedora' },
+      'the CentOS Stream family' => { 'family' => 'CentOS Stream', 'version' => '7' },
       'no version' => { 'version' => nil }
     }.each do |what, values|
       it "rejects an ISO with #{what}" do
@@ -211,11 +214,49 @@ describe Simp::Build::ReleaseMapper do
       expect(mapper.get_flavor([unlisted])).to be_nil
     end
 
-    it 'does not match a flavor that needs more than one ISO' do
-      mapper = described_class.new('4.2.X', mappings_path, os_version: '6')
-      allow(media).to receive(:iso_treeinfo).with(unlisted).and_return(oracle7.merge('family' => 'CentOS', 'version' => '6.7'))
+    it 'rejects an ISO that lacks the repositories its .treeinfo names, or that SIMP built' do
+      allow(media).to receive(:iso_treeinfo).with(unlisted).and_return(oracle7)
+      allow(media).to receive(:iso_install_media?).with(unlisted, ['BaseOS']).and_return(false)
 
       expect(mapper.get_flavor([unlisted])).to be_nil
+    end
+
+    it 'picks the install media over other ISOs with a matching .treeinfo' do
+      boot_iso = iso_paths['c67-64-2']
+      allow(media).to receive(:iso_treeinfo).and_return(oracle7)
+      allow(media).to receive(:iso_install_media?).with(boot_iso, ['BaseOS']).and_return(false)
+
+      expect(mapper.get_flavor([boot_iso, unlisted])['isos']).to eq([unlisted])
+    end
+
+    it 'does not match a flavor that needs more than one ISO' do
+      mapper = described_class.new('4.9.X', mappings_path, os_version: '6')
+      allow(media).to receive(:iso_treeinfo).with(unlisted).and_return(oracle7.merge('version' => '6.9'))
+
+      expect(mapper.get_flavor([unlisted])).to be_nil
+    end
+
+    context 'when checksums are enabled' do
+      let(:mapper) { described_class.new('5.1.X', mappings_path, true, os_version: '7', arch: 'x86_64') }
+
+      it 'rejects an unlisted ISO without reading its .treeinfo' do
+        expect(media).not_to receive(:iso_treeinfo)
+
+        expect(mapper.get_flavor([unlisted])).to be_nil
+      end
+
+      it 'rejects a listed ISO that fails its checksum, whatever its .treeinfo says' do
+        allow(media).to receive(:iso_treeinfo).and_return(oracle7)
+        bad_checksum = iso_paths['r7-64']
+        allow(mapper).to receive(:`).with(%(sha256sum "#{bad_checksum}")).and_return("0000  #{bad_checksum}\n")
+
+        expect(mapper.get_flavor([bad_checksum])).to be_nil
+      end
+
+      it 'says why unlisted ISOs are not accepted' do
+        expect { mapper.autoscan_unpack_list(unlisted) }
+          .to raise_error(Simp::Build::SIMPBuildException, %r{Checksums are enabled, so only the listed ISOs are accepted})
+      end
     end
 
     it 'fails when more than one ISO matches' do
