@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
 require 'ruby-progressbar'
+require 'shellwords'
 require 'simp/rake/build/constants'
 require 'simp/rake/build/media'
-require 'tmpdir'
 
 module Simp; end
 module Simp::Rake; end
@@ -55,15 +55,11 @@ class Simp::Rake::Build::Unpack < Rake::TaskLib
       File.exist?(args.iso_path) or
         raise 'Error: You must provide the full path and filename of the ISO image.'
 
-      `file --keep-going '#{iso_path}'`.split(':')[1..].to_s.include?('ISO') or
+      `file --keep-going #{Shellwords.escape(iso_path)}`.split(':')[1..].to_s.include?('ISO') or
         raise 'Error: The file provided is not a valid ISO.'
 
       # Identify the media from its .treeinfo
-      treeinfo = Dir.mktmpdir do |tmp|
-        file = File.join(tmp, 'treeinfo')
-        system("#{iso_info} -R -x /.treeinfo -i '#{iso_path}' > '#{file}' 2>/dev/null")
-        Simp::Rake::Build::Media.read_treeinfo(file) unless File.empty?(file)
-      end
+      treeinfo = Simp::Rake::Build::Media.iso_treeinfo(iso_path, iso_info)
       baseos = Simp::Rake::Build::Media.baseos(treeinfo && treeinfo['family'])
 
       pieces = File.basename(iso_path, '.iso').split('-')
@@ -109,7 +105,7 @@ class Simp::Rake::Build::Unpack < Rake::TaskLib
       mkdir_p(out_dir)
 
       # Unpack the ISO
-      iso_toc = `#{iso_info} -Rf -i #{iso_path}`.split("\n")
+      iso_toc = `#{iso_info} -Rf -i #{Shellwords.escape(iso_path)}`.split("\n")
       iso_toc.each do |iso_entry|
         iso_toc.delete(File.dirname(iso_entry))
       end
@@ -124,7 +120,7 @@ class Simp::Rake::Build::Unpack < Rake::TaskLib
             next
           end
           FileUtils.mkdir_p(File.dirname(target))
-          system("#{iso_info} -R -x #{iso_entry} -i #{iso_path} > #{target}")
+          system("#{iso_info} -R -x #{Shellwords.escape(iso_entry)} -i #{Shellwords.escape(iso_path)} > #{Shellwords.escape(target)}")
         end
         if progress
           progress.increment

@@ -31,6 +31,119 @@ describe Simp::Rake::Build::Media do
     end
   end
 
+  describe '.iso_treeinfo' do
+    it 'returns nil for a file that is not an ISO image' do
+      expect(described_class.iso_treeinfo(__FILE__)).to be_nil
+    end
+
+    it 'returns nil when isoinfo is not available' do
+      expect(described_class.iso_treeinfo(__FILE__, '/nonexistent/isoinfo')).to be_nil
+    end
+
+    iso_tools = ['isoinfo', 'xorrisofs'].all? do |cmd|
+      ENV.fetch('PATH', '').split(File::PATH_SEPARATOR).any? { |dir| File.executable?(File.join(dir, cmd)) }
+    end
+
+    it 'reads the .treeinfo of an ISO image', if: iso_tools do
+      Dir.mktmpdir do |tmp|
+        tree = File.join(tmp, 'tree')
+        iso  = File.join(tmp, "it's a dvd.iso")
+        FileUtils.mkdir_p(tree)
+        FileUtils.cp(File.join(files, 'alma9'), File.join(tree, '.treeinfo'))
+        system('xorrisofs', '-quiet', '-r', '-o', iso, tree, exception: true)
+
+        expect(described_class.iso_treeinfo(iso))
+          .to eq('family' => 'AlmaLinux', 'version' => '9', 'arch' => 'x86_64', 'repositories' => ['Minimal'])
+      end
+    end
+
+    it 'returns nil for an ISO image whose .treeinfo cannot be parsed', if: iso_tools do
+      Dir.mktmpdir do |tmp|
+        tree = File.join(tmp, 'tree')
+        iso  = File.join(tmp, 'dvd.iso')
+        FileUtils.mkdir_p(tree)
+        File.write(File.join(tree, '.treeinfo'), "[general]\nfamily = AlmaLinux\nthis line is not INI\n")
+        system('xorrisofs', '-quiet', '-r', '-o', iso, tree, exception: true)
+
+        expect(described_class.iso_treeinfo(iso)).to be_nil
+      end
+    end
+  end
+
+  describe '.iso_install_media?' do
+    iso_tools = ['isoinfo', 'xorrisofs'].all? do |cmd|
+      ENV.fetch('PATH', '').split(File::PATH_SEPARATOR).any? { |dir| File.executable?(File.join(dir, cmd)) }
+    end
+
+    # Builds an ISO image holding `paths` (files) and yields its path
+    def with_iso(paths)
+      Dir.mktmpdir do |tmp|
+        tree = File.join(tmp, 'tree')
+        iso  = File.join(tmp, "it's a dvd.iso")
+        paths.each do |path|
+          FileUtils.mkdir_p(File.dirname(File.join(tree, path)))
+          FileUtils.touch(File.join(tree, path))
+        end
+        system('xorrisofs', '-quiet', '-r', '-o', iso, tree, exception: true)
+        yield iso
+      end
+    end
+
+    it 'is false for a file that is not an ISO image' do
+      expect(described_class.iso_install_media?(__FILE__, ['BaseOS'])).to be false
+    end
+
+    it 'is true when every repository has repodata', if: iso_tools do
+      with_iso(['BaseOS/repodata/repomd.xml', 'AppStream/repodata/repomd.xml']) do |iso|
+        expect(described_class.iso_install_media?(iso, ['AppStream', 'BaseOS'])).to be true
+      end
+    end
+
+    it 'is false when a repository is missing, as on a boot-only image', if: iso_tools do
+      with_iso(['BaseOS/repodata/repomd.xml', 'images/install.img']) do |iso|
+        expect(described_class.iso_install_media?(iso, ['AppStream', 'BaseOS'])).to be false
+      end
+    end
+
+    it 'is false when the tree is the repository and has no repodata', if: iso_tools do
+      with_iso(['BaseOS/repodata/repomd.xml']) do |iso|
+        expect(described_class.iso_install_media?(iso, [])).to be false
+      end
+    end
+
+    it 'recognizes media whose tree is the repository (EL7)', if: iso_tools do
+      with_iso(['repodata/repomd.xml', 'Packages/a.rpm']) do |iso|
+        File.write(File.join(File.dirname(iso), 'tree', '.treeinfo'), <<~TREEINFO)
+          [general]
+          family = Oracle Linux Server
+          version = 7.9
+          arch = x86_64
+          variant = Server
+
+          [variant-Server]
+          repository = .
+        TREEINFO
+        system('xorrisofs', '-quiet', '-r', '-o', iso, File.join(File.dirname(iso), 'tree'), exception: true)
+
+        info = described_class.iso_treeinfo(iso)
+        expect(info).to eq('family' => 'Oracle Linux Server', 'version' => '7.9', 'arch' => 'x86_64', 'repositories' => [])
+        expect(described_class.iso_install_media?(iso, info['repositories'])).to be true
+      end
+    end
+
+    it 'is false for a boot-only image of media whose tree is the repository', if: iso_tools do
+      with_iso(['images/install.img']) do |iso|
+        expect(described_class.iso_install_media?(iso, [])).to be false
+      end
+    end
+
+    it 'is false for an ISO that SIMP built', if: iso_tools do
+      with_iso(['BaseOS/repodata/repomd.xml', 'SimpRepos/SIMP/repodata/repomd.xml']) do |iso|
+        expect(described_class.iso_install_media?(iso, ['BaseOS'])).to be false
+      end
+    end
+  end
+
   describe '.treeinfo_repositories' do
     it 'lists the repositories of a DVD with one directory per variant' do
       Dir.mktmpdir do |dir|

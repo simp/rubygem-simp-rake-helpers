@@ -483,7 +483,8 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
       puts '=' * 80
       puts
 
-      mapper          = Simp::Build::ReleaseMapper.new(target_release, yaml_file, do_checksum == 'true')
+      mapper          = Simp::Build::ReleaseMapper.new(target_release, yaml_file, do_checksum == 'true',
+                                                       os_version: @build_version, arch: @build_arch)
       mapper.verbose  = true || verbose
       target_data     = mapper.autoscan_unpack_list(iso_paths)
 
