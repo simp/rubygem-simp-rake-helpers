@@ -149,7 +149,7 @@ describe Simp::Build::ReleaseMapper do
     let(:media) { Simp::Rake::Build::Media }
     let(:unlisted) { iso_paths['c67-64-1'] }
     let(:oracle7) do
-      { 'family' => 'Oracle Linux Server', 'version' => '7.9', 'arch' => 'x86_64', 'repositories' => ['BaseOS'] }
+      { 'family' => 'Oracle Linux Server', 'version' => '7.9', 'arch' => 'x86_64', 'repositories' => [] }
     end
     let(:mapper) { described_class.new('5.1.X', mappings_path, os_version: '7', arch: 'x86_64') }
 
@@ -216,7 +216,7 @@ describe Simp::Build::ReleaseMapper do
 
     it 'rejects an ISO that lacks the repositories its .treeinfo names, or that SIMP built' do
       allow(media).to receive(:iso_treeinfo).with(unlisted).and_return(oracle7)
-      allow(media).to receive(:iso_install_media?).with(unlisted, ['BaseOS']).and_return(false)
+      allow(media).to receive(:iso_install_media?).with(unlisted, []).and_return(false)
 
       expect(mapper.get_flavor([unlisted])).to be_nil
     end
@@ -224,7 +224,7 @@ describe Simp::Build::ReleaseMapper do
     it 'picks the install media over other ISOs with a matching .treeinfo' do
       boot_iso = iso_paths['c67-64-2']
       allow(media).to receive(:iso_treeinfo).and_return(oracle7)
-      allow(media).to receive(:iso_install_media?).with(boot_iso, ['BaseOS']).and_return(false)
+      allow(media).to receive(:iso_install_media?).with(boot_iso, []).and_return(false)
 
       expect(mapper.get_flavor([boot_iso, unlisted])['isos']).to eq([unlisted])
     end

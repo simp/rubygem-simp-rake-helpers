@@ -47,15 +47,20 @@ module Simp::Rake::Build::Media
   # Whether the ISO image `iso` is vendor install media with the package
   # repositories that its `.treeinfo` names (`repositories`, from
   # `iso_treeinfo`): each has a `repodata/repomd.xml` in the image, and the
-  # image has no `SimpRepos` directory. Boot-only images and ISOs that SIMP
-  # built carry a vendor `.treeinfo` too, and are not install media.
+  # image has no `SimpRepos` directory. When the `.treeinfo` names no
+  # repository directories, the tree itself is the repository (EL7), and the
+  # `repodata/repomd.xml` must be at the top of the image. Boot-only images
+  # and ISOs that SIMP built carry a vendor `.treeinfo` too, and are not
+  # install media.
   def self.iso_install_media?(iso, repositories, isoinfo = 'isoinfo')
     require 'shellwords'
 
     toc = `#{isoinfo} -R -f -i #{Shellwords.escape(iso)} 2>/dev/null`.split("\n")
-    return false if repositories.to_a.empty? || toc.any? { |entry| entry.start_with?('/SimpRepos/') }
+    return false if toc.any? { |entry| entry.start_with?('/SimpRepos/') }
 
-    repositories.all? { |repo| toc.include?("/#{repo}/repodata/repomd.xml") }
+    repodata = repositories.to_a.map { |repo| "/#{repo}/repodata/repomd.xml" }
+    repodata = ['/repodata/repomd.xml'] if repodata.empty?
+    repodata.all? { |file| toc.include?(file) }
   end
 
   # Returns the package repository directories at the top of an install

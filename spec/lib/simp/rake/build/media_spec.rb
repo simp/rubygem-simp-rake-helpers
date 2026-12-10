@@ -105,8 +105,34 @@ describe Simp::Rake::Build::Media do
       end
     end
 
-    it 'is false when the .treeinfo names no repositories', if: iso_tools do
+    it 'is false when the tree is the repository and has no repodata', if: iso_tools do
       with_iso(['BaseOS/repodata/repomd.xml']) do |iso|
+        expect(described_class.iso_install_media?(iso, [])).to be false
+      end
+    end
+
+    it 'recognizes media whose tree is the repository (EL7)', if: iso_tools do
+      with_iso(['repodata/repomd.xml', 'Packages/a.rpm']) do |iso|
+        File.write(File.join(File.dirname(iso), 'tree', '.treeinfo'), <<~TREEINFO)
+          [general]
+          family = Oracle Linux Server
+          version = 7.9
+          arch = x86_64
+          variant = Server
+
+          [variant-Server]
+          repository = .
+        TREEINFO
+        system('xorrisofs', '-quiet', '-r', '-o', iso, File.join(File.dirname(iso), 'tree'), exception: true)
+
+        info = described_class.iso_treeinfo(iso)
+        expect(info).to eq('family' => 'Oracle Linux Server', 'version' => '7.9', 'arch' => 'x86_64', 'repositories' => [])
+        expect(described_class.iso_install_media?(iso, info['repositories'])).to be true
+      end
+    end
+
+    it 'is false for a boot-only image of media whose tree is the repository', if: iso_tools do
+      with_iso(['images/install.img']) do |iso|
         expect(described_class.iso_install_media?(iso, [])).to be false
       end
     end
