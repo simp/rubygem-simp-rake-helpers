@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'digest'
 require 'fileutils'
 require 'simp/rake/build/media'
 require 'spec_helper'
@@ -315,6 +316,12 @@ describe Simp::Rake::Build::Media do
       expect { described_class.copy_menu_to_efiboot(@dir) }.to raise_error(%r{Is mtools installed})
     end
 
+    it 'skips the size check that fails for the EL8 image with the EL8 mtools' do
+      FileUtils.touch(image)
+      expect(described_class).to receive(:system).with({ 'MTOOLS_SKIP_CHECK' => '1' }, 'mcopy', any_args).and_return(true)
+      described_class.copy_menu_to_efiboot(@dir)
+    end
+
     mtools = ['mformat', 'mmd', 'mcopy', 'mtype'].all? { |cmd| system("command -v #{cmd} > /dev/null 2>&1") }
 
     it 'replaces the menu in the image', skip: (mtools ? false : 'needs mtools') do
@@ -326,8 +333,42 @@ describe Simp::Rake::Build::Media do
       system('mmd', '-i', image, '::/EFI', '::/EFI/BOOT', exception: true)
       system('mcopy', '-i', image, vendor, '::/EFI/BOOT/grub.cfg', exception: true)
 
+      File.write(File.join(@dir, '.treeinfo'), "[checksums]\nimages/efiboot.img = sha256:#{Digest::SHA256.file(image).hexdigest}\n")
+
       described_class.copy_menu_to_efiboot(@dir)
       expect(IO.popen(['mtype', '-i', image, '::/EFI/BOOT/grub.cfg'], &:read)).to eq "SIMP menu\n"
+      expect(File.read(File.join(@dir, '.treeinfo'))).to eq "[checksums]\nimages/efiboot.img = sha256:#{Digest::SHA256.file(image).hexdigest}\n"
+    end
+  end
+
+  describe '.update_treeinfo_checksum' do
+    around(:each) do |example|
+      Dir.mktmpdir do |dir|
+        @dir = dir
+        FileUtils.mkdir_p(File.join(dir, 'images'))
+        File.write(File.join(dir, 'images/efiboot.img'), 'new contents')
+        example.run
+      end
+    end
+
+    let(:treeinfo) { File.join(@dir, '.treeinfo') }
+    let(:rest) { "images/install.img = sha256:#{'b' * 64}\n\n[images-x86_64]\nefiboot.img = images/efiboot.img\n" }
+
+    it 'updates the checksum of that file only' do
+      File.write(treeinfo, "[checksums]\nimages/efiboot.img = sha256:#{'a' * 64}\n#{rest}")
+      described_class.update_treeinfo_checksum(@dir, 'images/efiboot.img')
+      expect(File.read(treeinfo)).to eq "[checksums]\nimages/efiboot.img = sha256:#{Digest::SHA256.hexdigest('new contents')}\n#{rest}"
+    end
+
+    it 'leaves a .treeinfo that does not list the file alone' do
+      File.write(treeinfo, "[checksums]\n#{rest}")
+      described_class.update_treeinfo_checksum(@dir, 'images/efiboot.img')
+      expect(File.read(treeinfo)).to eq "[checksums]\n#{rest}"
+    end
+
+    it 'does nothing without a .treeinfo' do
+      described_class.update_treeinfo_checksum(@dir, 'images/efiboot.img')
+      expect(File).not_to exist(treeinfo)
     end
   end
 
@@ -352,6 +393,14 @@ describe Simp::Rake::Build::Media do
         expect(args.each_cons(uefi.size + 1)).to include(['-eltorito-alt-boot'] + uefi)
         expect(args.each_cons(2)).to include(['-V', 'SIMP-7.0.0'], ['-m', File.join(dir, 'lost+found')], ['-o', 'out.iso'])
         expect(args.last).to eq dir
+      end
+    end
+
+    it 'makes root own the files without options that the EL8 xorrisofs lacks' do
+      tree('isolinux/isolinux.bin') do |dir|
+        args = described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso')
+        expect(args).to include('-r')
+        expect(args).not_to include('-uid', '-gid')
       end
     end
 

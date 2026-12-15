@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'digest'
+
 module Simp; end
 module Simp::Rake; end
 module Simp::Rake::Build; end
@@ -173,14 +175,32 @@ module Simp::Rake::Build::Media
   # Copies the UEFI menu of the install tree `dir` into its
   # `images/efiboot.img`. UEFI firmware that boots a USB stick from its
   # partition table reads the menu there, which is otherwise the vendor's.
+  # The image's checksum in `.treeinfo` is updated to match.
   def self.copy_menu_to_efiboot(dir)
     image = File.join(dir, 'images', 'efiboot.img')
     menu = File.join(dir, 'EFI', 'BOOT', 'grub.cfg')
     return unless File.file?(image) && File.file?(menu)
 
-    return if system('mcopy', '-o', '-i', image, menu, '::/EFI/BOOT/grub.cfg')
+    # EL8's mtools rejects the EL8 image: its size is not a whole number of tracks
+    unless system({ 'MTOOLS_SKIP_CHECK' => '1' }, 'mcopy', '-o', '-i', image, menu, '::/EFI/BOOT/grub.cfg')
+      raise("Error: Could not copy '#{menu}' into '#{image}' with mcopy. Is mtools installed?")
+    end
 
-    raise("Error: Could not copy '#{menu}' into '#{image}' with mcopy. Is mtools installed?")
+    update_treeinfo_checksum(dir, 'images/efiboot.img')
+  end
+
+  # Updates the sha256 checksum that the `.treeinfo` file of the install tree
+  # `dir` lists for `path`, a file in that tree. Does nothing when there is no
+  # `.treeinfo` file, or it lists no sha256 checksum for `path`.
+  def self.update_treeinfo_checksum(dir, path)
+    treeinfo = File.join(dir, '.treeinfo')
+    return unless File.file?(treeinfo)
+
+    old = File.read(treeinfo)
+    new = old.sub(%r{^(#{Regexp.escape(path)}\s*=\s*sha256:)\h+}) do
+      "#{Regexp.last_match(1)}#{Digest::SHA256.file(File.join(dir, path)).hexdigest}"
+    end
+    File.write(treeinfo, new) unless new == old
   end
 
   # Returns the arguments for `xorrisofs` (or `mkisofs`) to make a bootable
@@ -190,6 +210,8 @@ module Simp::Rake::Build::Media
   # `isohybrid_mbr` is the MBR boot code (`ISOHYBRID_MBR`) to also make the
   # ISO bootable from a USB stick. It needs `xorrisofs`, and is not used when
   # `dir` has no isolinux.
+  #
+  # `-r` makes root own every file. EL8's `xorrisofs` has no `-uid` or `-gid`.
   def self.mkisofs_args(dir, label, output, isohybrid_mbr: nil)
     bios = File.exist?(File.join(dir, 'isolinux', 'isolinux.bin'))
     uefi = File.exist?(File.join(dir, 'images', 'efiboot.img'))
@@ -204,8 +226,7 @@ module Simp::Rake::Build::Media
     end
 
     args = ['-A', label, '-V', label, '-volset', label,
-            '-uid', '0', '-gid', '0', '-J', '-joliet-long', '-r', '-v',
-            '-c', 'boot.cat']
+            '-J', '-joliet-long', '-r', '-v', '-c', 'boot.cat']
     args += ['-isohybrid-mbr', isohybrid_mbr] if hybrid
     args += ['-b', 'isolinux/isolinux.bin', '-boot-load-size', '4', '-boot-info-table', '-no-emul-boot'] if bios
     args << '-eltorito-alt-boot' if bios && uefi
