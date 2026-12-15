@@ -1,3 +1,19 @@
+### 7.5.0 / 2026-12-15
+- Added
+  - `iso:build` makes EL10 ISOs that boot with BIOS or UEFI. EL10 media boot
+    BIOS with GRUB2 from `images/eltorito.img` and have no isolinux, so the
+    ISO is made with the same boot layout as the vendor's: an El Torito
+    entry for `images/eltorito.img`, and `images/efiboot.img` as the UEFI
+    entry. As on EL8 and EL9, the ISO also boots from a USB stick when a boot
+    menu in the DVD overlay has `@SIMP_ISO_LABEL@`. It then also has GRUB2
+    boot code in its MBR and `images/efiboot.img` as an EFI system partition
+    appended to the ISO. This needs `grub2-pc-modules` on the build host, in
+    place of `syslinux`
+- Fixed
+  - `pkg:build` accepts a DVD overlay that has GRUB2 menus (`boot/grub2` or
+    `EFI/BOOT`) instead of `isolinux`, so `build:auto` no longer stops there
+    with EL10
+
 ### 7.4.0 / 2026-12-15
 - Added
   - `iso:build` makes EL8 and EL9 ISOs that also boot from a USB stick, with

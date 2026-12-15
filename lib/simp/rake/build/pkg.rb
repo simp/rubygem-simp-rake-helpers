@@ -5,6 +5,7 @@ require 'English'
 require 'simp/yum'
 require 'simp/rake/pkg'
 require 'simp/rake/build/constants'
+require 'simp/rake/build/media'
 require 'simp/rake/build/rpmdeps'
 
 module Simp; end
@@ -1060,9 +1061,7 @@ class Simp::Rake::Build::Pkg < Rake::TaskLib
 
       # desc "Checks the environment for building the DVD tarball
       def check_dvd_env
-        ["#{@dvd_src}/isolinux", "#{@dvd_src}/ks"].each do |dir|
-          File.directory?(dir) or raise "Environment not suitable: Unable to find directory '#{dir}'"
-        end
+        Simp::Rake::Build::Media.check_overlay(@dvd_src)
       end
 
       # Return an Array of all puppet module directories

@@ -414,7 +414,9 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
             end
 
             mkisofs_cmd = [mkisofs] + Simp::Rake::Build::Media.mkisofs_args(
-              dir, label, @simp_output_iso, isohybrid_mbr: (Simp::Rake::Build::Media::ISOHYBRID_MBR if usb_boot)
+              dir, label, @simp_output_iso,
+              isohybrid_mbr: (Simp::Rake::Build::Media::ISOHYBRID_MBR if usb_boot),
+              grub2_mbr: (Simp::Rake::Build::Media::GRUB2_HYBRID_MBR if usb_boot)
             )
 
             $stdout.puts "Running: #{mkisofs_cmd.join(' ')}"

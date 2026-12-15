@@ -16,8 +16,37 @@ module Simp::Rake::Build::Media
   BOOT_MENUS = ['isolinux/isolinux.cfg', 'EFI/BOOT/grub.cfg', 'boot/grub2/grub.cfg'].freeze
   LABEL_PLACEHOLDER = '@SIMP_ISO_LABEL@'
 
+  # Directories of the DVD overlay that hold the boot menus: `isolinux` on
+  # EL8 and EL9, GRUB2 for BIOS and UEFI on EL10
+  BOOT_MENU_DIRS = ['isolinux', 'boot/grub2', 'EFI/BOOT'].freeze
+
   # The MBR boot code that starts isolinux from a USB stick
   ISOHYBRID_MBR = '/usr/share/syslinux/isohdpfx.bin'
+
+  # The MBR boot code that starts GRUB2 from a USB stick, from the
+  # `grub2-pc-modules` package
+  GRUB2_HYBRID_MBR = '/usr/lib/grub/i386-pc/boot_hybrid.img'
+
+  # The GPT partition type of an EFI system partition
+  ESP_GUID = '28732ac11ff8d211ba4b00a0c93ec93b'
+
+  # The GPT partition type that the vendor's EL10 ISOs give the ISO 9660
+  # filesystem in their MBR
+  ISO_MBR_PART_TYPE = 'a2a0d0ebe5b9334487c068b6b72699c7'
+
+  # Raises unless `dir` is a DVD overlay that `iso:build` can use: it has the
+  # kickstarts (`ks`) and at least one of the boot menu directories
+  # (`BOOT_MENU_DIRS`).
+  def self.check_overlay(dir)
+    unless File.directory?(File.join(dir, 'ks'))
+      raise "Environment not suitable: Unable to find directory '#{File.join(dir, 'ks')}'"
+    end
+
+    return if BOOT_MENU_DIRS.any? { |menu_dir| File.directory?(File.join(dir, menu_dir)) }
+
+    raise "Environment not suitable: Unable to find a boot menu directory in '#{dir}' " \
+          "(one of #{BOOT_MENU_DIRS.join(', ')})"
+  end
 
   # Returns the `[general]` family, version and arch of a `.treeinfo` file
   # (the productmd INI file at the root of every RHEL-family install tree).
@@ -205,35 +234,61 @@ module Simp::Rake::Build::Media
 
   # Returns the arguments for `xorrisofs` (or `mkisofs`) to make a bootable
   # ISO of `dir`, booting with whichever El Torito images `dir` has:
-  # `isolinux/isolinux.bin` for BIOS and `images/efiboot.img` for UEFI.
+  # `isolinux/isolinux.bin` (EL8, EL9) or `images/eltorito.img` (EL10) for
+  # BIOS, and `images/efiboot.img` for UEFI.
   #
-  # `isohybrid_mbr` is the MBR boot code (`ISOHYBRID_MBR`) to also make the
-  # ISO bootable from a USB stick. It needs `xorrisofs`, and is not used when
-  # `dir` has no isolinux.
+  # `isohybrid_mbr` and `grub2_mbr` are the MBR boot code (`ISOHYBRID_MBR` and
+  # `GRUB2_HYBRID_MBR`) to also make the ISO bootable from a USB stick. The one
+  # for the BIOS boot image of `dir` is used, and the ISO is USB bootable only
+  # if it is given. It needs `xorrisofs`.
+  #
+  # USB boot with UEFI needs an EFI system partition. With isolinux it is
+  # `images/efiboot.img`, found through the hybrid GPT. With GRUB2 it is a
+  # partition appended to the ISO, with the same contents, as on the vendor's
+  # EL10 media.
   #
   # `-r` makes root own every file. EL8's `xorrisofs` has no `-uid` or `-gid`.
-  def self.mkisofs_args(dir, label, output, isohybrid_mbr: nil)
-    bios = File.exist?(File.join(dir, 'isolinux', 'isolinux.bin'))
+  def self.mkisofs_args(dir, label, output, isohybrid_mbr: nil, grub2_mbr: nil)
+    syslinux = File.exist?(File.join(dir, 'isolinux', 'isolinux.bin'))
+    grub2 = !syslinux && File.exist?(File.join(dir, 'images', 'eltorito.img'))
     uefi = File.exist?(File.join(dir, 'images', 'efiboot.img'))
 
-    unless bios || uefi
-      raise("Error: '#{dir}' has neither isolinux/isolinux.bin (BIOS) nor images/efiboot.img (UEFI) to boot from")
+    unless syslinux || grub2 || uefi
+      raise("Error: '#{dir}' has none of isolinux/isolinux.bin or images/eltorito.img (BIOS) and images/efiboot.img (UEFI) to boot from")
     end
 
-    hybrid = bios && isohybrid_mbr
-    if hybrid && !File.file?(isohybrid_mbr)
-      raise("Error: Could not find '#{isohybrid_mbr}' to make the ISO bootable from USB. Please install syslinux.")
+    mbr = grub2 ? grub2_mbr : (isohybrid_mbr if syslinux)
+    if mbr && !File.file?(mbr)
+      raise("Error: Could not find '#{mbr}' to make the ISO bootable from USB. " \
+            "Please install #{grub2 ? 'grub2-pc-modules' : 'syslinux'}.")
     end
 
     args = ['-A', label, '-V', label, '-volset', label,
             '-J', '-joliet-long', '-r', '-v', '-c', 'boot.cat']
-    args += ['-isohybrid-mbr', isohybrid_mbr] if hybrid
-    args += ['-b', 'isolinux/isolinux.bin', '-boot-load-size', '4', '-boot-info-table', '-no-emul-boot'] if bios
-    args << '-eltorito-alt-boot' if bios && uefi
-    args += ['-e', 'images/efiboot.img', '-no-emul-boot'] if uefi
+    args += grub2_usb_args(dir, mbr, uefi) if grub2 && mbr
+    args += ['-isohybrid-mbr', mbr] if syslinux && mbr
+    args += ['-b', 'isolinux/isolinux.bin', '-boot-load-size', '4', '-boot-info-table', '-no-emul-boot'] if syslinux
+    args += ['-b', 'images/eltorito.img', '-no-emul-boot', '-boot-load-size', '4', '-boot-info-table', '--grub2-boot-info'] if grub2
+    args << '-eltorito-alt-boot' if (syslinux || grub2) && uefi
+    if uefi
+      efi_image = (grub2 && mbr) ? '--interval:appended_partition_2:all::' : 'images/efiboot.img'
+      args += ['-e', efi_image, '-no-emul-boot']
+    end
     # Applies to the boot image before it, so it must follow the UEFI one
-    args << '-isohybrid-gpt-basdat' if hybrid && uefi
+    args << '-isohybrid-gpt-basdat' if syslinux && mbr && uefi
     # A full path: xorrisofs doesn't match 'lost+found' as a bare name
     args + ['-m', 'TRANS.TBL', '-m', File.join(dir, 'lost+found'), '-o', output, dir]
+  end
+
+  # Returns the arguments that put GRUB2 boot code in the MBR of the ISO, and
+  # the GPT partition table that UEFI firmware reads from a USB stick, with
+  # `images/efiboot.img` of `dir` as its EFI system partition when `uefi`.
+  # They give the ISO the layout of the vendor's EL10 media.
+  def self.grub2_usb_args(dir, mbr, uefi)
+    args = ['--grub2-mbr', mbr, '--protective-msdos-label', '-partition_cyl_align', 'off', '-partition_offset', '16']
+    return args unless uefi
+
+    args + ['-append_partition', '2', ESP_GUID, File.join(dir, 'images', 'efiboot.img'),
+            '-appended_part_as_gpt', '-iso_mbr_part_type', ISO_MBR_PART_TYPE]
   end
 end
