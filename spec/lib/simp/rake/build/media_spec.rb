@@ -263,6 +263,74 @@ describe Simp::Rake::Build::Media do
     it('returns nil for no family') { expect(described_class.baseos(nil)).to be_nil }
   end
 
+  describe '.iso_label' do
+    it('keeps a release version') { expect(described_class.iso_label('7.0.0-1.el9')).to eq 'SIMP-7.0.0-1.el9' }
+
+    it 'replaces the tilde of a pre-release version, which udev escapes' do
+      expect(described_class.iso_label('7.0.0~alpha.3-1.el9')).to eq 'SIMP-7.0.0-alpha.3-1.el9'
+    end
+
+    it('fits ISO 9660') { expect(described_class.iso_label('7' * 40).length).to eq 32 }
+  end
+
+  describe '.fill_menu_labels' do
+    it 'fills in every menu that has the placeholder, and returns only those' do
+      Dir.mktmpdir do |dir|
+        menus = {
+          'isolinux/isolinux.cfg' => "append inst.ks=hd:LABEL=@SIMP_ISO_LABEL@:/a\nappend inst.ks=hd:LABEL=@SIMP_ISO_LABEL@:/b\n",
+          'EFI/BOOT/grub.cfg' => "linuxefi inst.ks=cdrom:/a\n"
+        }
+        menus.each do |menu, content|
+          FileUtils.mkdir_p(File.join(dir, File.dirname(menu)))
+          File.write(File.join(dir, menu), content)
+        end
+
+        expect(described_class.fill_menu_labels(dir, 'SIMP-7')).to eq ['isolinux/isolinux.cfg']
+        expect(File.read(File.join(dir, 'isolinux/isolinux.cfg'))).to eq "append inst.ks=hd:LABEL=SIMP-7:/a\nappend inst.ks=hd:LABEL=SIMP-7:/b\n"
+        expect(File.read(File.join(dir, 'EFI/BOOT/grub.cfg'))).to eq menus['EFI/BOOT/grub.cfg']
+      end
+    end
+  end
+
+  describe '.copy_menu_to_efiboot' do
+    around(:each) do |example|
+      Dir.mktmpdir do |dir|
+        @dir = dir
+        FileUtils.mkdir_p([File.join(dir, 'images'), File.join(dir, 'EFI', 'BOOT')])
+        File.write(File.join(dir, 'EFI/BOOT/grub.cfg'), "SIMP menu\n")
+        example.run
+      end
+    end
+
+    let(:image) { File.join(@dir, 'images', 'efiboot.img') }
+
+    it 'does nothing without a UEFI boot image' do
+      expect(described_class).not_to receive(:system)
+      described_class.copy_menu_to_efiboot(@dir)
+    end
+
+    it 'fails clearly when the menu cannot be copied' do
+      FileUtils.touch(image)
+      allow(described_class).to receive(:system).and_return(nil)
+      expect { described_class.copy_menu_to_efiboot(@dir) }.to raise_error(%r{Is mtools installed})
+    end
+
+    mtools = ['mformat', 'mmd', 'mcopy', 'mtype'].all? { |cmd| system("command -v #{cmd} > /dev/null 2>&1") }
+
+    it 'replaces the menu in the image', skip: (mtools ? false : 'needs mtools') do
+      File.write(image, '')
+      File.truncate(image, 1_474_560)
+      vendor = File.join(@dir, 'vendor.cfg')
+      File.write(vendor, "vendor menu\n")
+      system('mformat', '-i', image, '-f', '1440', '::', exception: true)
+      system('mmd', '-i', image, '::/EFI', '::/EFI/BOOT', exception: true)
+      system('mcopy', '-i', image, vendor, '::/EFI/BOOT/grub.cfg', exception: true)
+
+      described_class.copy_menu_to_efiboot(@dir)
+      expect(IO.popen(['mtype', '-i', image, '::/EFI/BOOT/grub.cfg'], &:read)).to eq "SIMP menu\n"
+    end
+  end
+
   describe '.mkisofs_args' do
     def tree(*boot_files)
       Dir.mktmpdir do |dir|
@@ -284,6 +352,28 @@ describe Simp::Rake::Build::Media do
         expect(args.each_cons(uefi.size + 1)).to include(['-eltorito-alt-boot'] + uefi)
         expect(args.each_cons(2)).to include(['-V', 'SIMP-7.0.0'], ['-m', File.join(dir, 'lost+found')], ['-o', 'out.iso'])
         expect(args.last).to eq dir
+      end
+    end
+
+    it 'is not USB bootable unless asked' do
+      tree('isolinux/isolinux.bin', 'images/efiboot.img') do |dir|
+        expect(described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso').grep(%r{isohybrid})).to be_empty
+      end
+    end
+
+    it 'adds BIOS and UEFI partitions for USB, the UEFI one after its boot image' do
+      tree('isolinux/isolinux.bin', 'images/efiboot.img', 'mbr.bin') do |dir|
+        mbr = File.join(dir, 'mbr.bin')
+        args = described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso', isohybrid_mbr: mbr)
+        expect(args.each_cons(2)).to include(['-isohybrid-mbr', mbr])
+        expect(args.each_cons(uefi.size + 1)).to include(uefi + ['-isohybrid-gpt-basdat'])
+      end
+    end
+
+    it 'fails clearly when the USB boot code is missing' do
+      tree('isolinux/isolinux.bin') do |dir|
+        expect { described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso', isohybrid_mbr: File.join(dir, 'none')) }
+          .to raise_error(%r{install syslinux})
       end
     end
 
