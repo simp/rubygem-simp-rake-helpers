@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'digest'
+
 module Simp; end
 module Simp::Rake; end
 module Simp::Rake::Build; end
@@ -8,6 +10,14 @@ module Simp::Rake::Build; end
 module Simp::Rake::Build::Media
   # `.treeinfo` families that SIMP builds as `RedHat`
   RHEL_FAMILIES = %r{\A(Red Hat|RHEL|CentOS|AlmaLinux|Rocky|Oracle|Scientific)}i.freeze
+
+  # Boot menus in an install tree, and the text in them that is replaced with
+  # the ISO's volume label
+  BOOT_MENUS = ['isolinux/isolinux.cfg', 'EFI/BOOT/grub.cfg', 'boot/grub2/grub.cfg'].freeze
+  LABEL_PLACEHOLDER = '@SIMP_ISO_LABEL@'
+
+  # The MBR boot code that starts isolinux from a USB stick
+  ISOHYBRID_MBR = '/usr/share/syslinux/isohdpfx.bin'
 
   # Returns the `[general]` family, version and arch of a `.treeinfo` file
   # (the productmd INI file at the root of every RHEL-family install tree).
@@ -138,10 +148,71 @@ module Simp::Rake::Build::Media
     'RedHat' if family.to_s.match?(RHEL_FAMILIES)
   end
 
+  # The volume label for an ISO of SIMP `simpver`. The installer finds its
+  # media by label, and udev escapes characters such as the `~` of a
+  # pre-release version in `/dev/disk/by-label`, so they are replaced with `-`.
+  # ISO 9660 labels have at most 32 characters.
+  def self.iso_label(simpver)
+    "SIMP-#{simpver}".gsub(%r{[^A-Za-z0-9._+-]}, '-')[0, 32]
+  end
+
+  # Replaces `LABEL_PLACEHOLDER` with `label` in the boot menus of the
+  # install tree `dir`. Returns the menus that had it, relative to `dir`.
+  # Menus with the placeholder find the media by label, so they work from a
+  # USB stick as well as a DVD.
+  def self.fill_menu_labels(dir, label)
+    BOOT_MENUS.select do |menu|
+      file = File.join(dir, menu)
+      next false unless File.file?(file)
+
+      content = File.read(file)
+      next false unless content.include?(LABEL_PLACEHOLDER)
+
+      File.write(file, content.gsub(LABEL_PLACEHOLDER, label))
+    end
+  end
+
+  # Copies the UEFI menu of the install tree `dir` into its
+  # `images/efiboot.img`. UEFI firmware that boots a USB stick from its
+  # partition table reads the menu there, which is otherwise the vendor's.
+  # The image's checksum in `.treeinfo` is updated to match.
+  def self.copy_menu_to_efiboot(dir)
+    image = File.join(dir, 'images', 'efiboot.img')
+    menu = File.join(dir, 'EFI', 'BOOT', 'grub.cfg')
+    return unless File.file?(image) && File.file?(menu)
+
+    # EL8's mtools rejects the EL8 image: its size is not a whole number of tracks
+    unless system({ 'MTOOLS_SKIP_CHECK' => '1' }, 'mcopy', '-o', '-i', image, menu, '::/EFI/BOOT/grub.cfg')
+      raise("Error: Could not copy '#{menu}' into '#{image}' with mcopy. Is mtools installed?")
+    end
+
+    update_treeinfo_checksum(dir, 'images/efiboot.img')
+  end
+
+  # Updates the sha256 checksum that the `.treeinfo` file of the install tree
+  # `dir` lists for `path`, a file in that tree. Does nothing when there is no
+  # `.treeinfo` file, or it lists no sha256 checksum for `path`.
+  def self.update_treeinfo_checksum(dir, path)
+    treeinfo = File.join(dir, '.treeinfo')
+    return unless File.file?(treeinfo)
+
+    old = File.read(treeinfo)
+    new = old.sub(%r{^(#{Regexp.escape(path)}\s*=\s*sha256:)\h+}) do
+      "#{Regexp.last_match(1)}#{Digest::SHA256.file(File.join(dir, path)).hexdigest}"
+    end
+    File.write(treeinfo, new) unless new == old
+  end
+
   # Returns the arguments for `xorrisofs` (or `mkisofs`) to make a bootable
   # ISO of `dir`, booting with whichever El Torito images `dir` has:
   # `isolinux/isolinux.bin` for BIOS and `images/efiboot.img` for UEFI.
-  def self.mkisofs_args(dir, label, output)
+  #
+  # `isohybrid_mbr` is the MBR boot code (`ISOHYBRID_MBR`) to also make the
+  # ISO bootable from a USB stick. It needs `xorrisofs`, and is not used when
+  # `dir` has no isolinux.
+  #
+  # `-r` makes root own every file. EL8's `xorrisofs` has no `-uid` or `-gid`.
+  def self.mkisofs_args(dir, label, output, isohybrid_mbr: nil)
     bios = File.exist?(File.join(dir, 'isolinux', 'isolinux.bin'))
     uefi = File.exist?(File.join(dir, 'images', 'efiboot.img'))
 
@@ -149,12 +220,19 @@ module Simp::Rake::Build::Media
       raise("Error: '#{dir}' has neither isolinux/isolinux.bin (BIOS) nor images/efiboot.img (UEFI) to boot from")
     end
 
+    hybrid = bios && isohybrid_mbr
+    if hybrid && !File.file?(isohybrid_mbr)
+      raise("Error: Could not find '#{isohybrid_mbr}' to make the ISO bootable from USB. Please install syslinux.")
+    end
+
     args = ['-A', label, '-V', label, '-volset', label,
-            '-uid', '0', '-gid', '0', '-J', '-joliet-long', '-r', '-v',
-            '-c', 'boot.cat']
+            '-J', '-joliet-long', '-r', '-v', '-c', 'boot.cat']
+    args += ['-isohybrid-mbr', isohybrid_mbr] if hybrid
     args += ['-b', 'isolinux/isolinux.bin', '-boot-load-size', '4', '-boot-info-table', '-no-emul-boot'] if bios
     args << '-eltorito-alt-boot' if bios && uefi
     args += ['-e', 'images/efiboot.img', '-no-emul-boot'] if uefi
+    # Applies to the boot image before it, so it must follow the UEFI one
+    args << '-isohybrid-gpt-basdat' if hybrid && uefi
     # A full path: xorrisofs doesn't match 'lost+found' as a bare name
     args + ['-m', 'TRANS.TBL', '-m', File.join(dir, 'lost+found'), '-o', output, dir]
   end

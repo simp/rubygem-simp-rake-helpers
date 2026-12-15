@@ -403,7 +403,19 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
             mkisofs = ['xorrisofs', 'mkisofs'].find { |cmd| Facter::Core::Execution.which(cmd) }
             raise('Error: Could not find xorrisofs or mkisofs. Please install xorriso.') unless mkisofs
 
-            mkisofs_cmd = [mkisofs] + Simp::Rake::Build::Media.mkisofs_args(dir, "SIMP-#{simpver}", @simp_output_iso)
+            # Boot menus that find the media by label can also boot from USB
+            label = Simp::Rake::Build::Media.iso_label(simpver)
+            usb_boot = !Simp::Rake::Build::Media.fill_menu_labels(dir, label).empty?
+
+            if usb_boot
+              raise('Error: The ISO must be built with xorrisofs to boot from USB. Please install xorriso.') unless mkisofs == 'xorrisofs'
+
+              Simp::Rake::Build::Media.copy_menu_to_efiboot(dir)
+            end
+
+            mkisofs_cmd = [mkisofs] + Simp::Rake::Build::Media.mkisofs_args(
+              dir, label, @simp_output_iso, isohybrid_mbr: (Simp::Rake::Build::Media::ISOHYBRID_MBR if usb_boot)
+            )
 
             $stdout.puts "Running: #{mkisofs_cmd.join(' ')}"
 

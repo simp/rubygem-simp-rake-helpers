@@ -1,3 +1,16 @@
+### 7.4.0 / 2026-12-15
+- Added
+  - `iso:build` makes EL8 and EL9 ISOs that also boot from a USB stick, with
+    BIOS or UEFI, when the boot menus in the DVD overlay find the media by
+    label. `@SIMP_ISO_LABEL@` in those menus is replaced with the ISO's volume
+    label. This needs `xorriso`, `syslinux` and `mtools` on the build host.
+    ISOs whose menus do not have `@SIMP_ISO_LABEL@` boot from DVD only, as
+    before
+- Fixed
+  - The volume label of a pre-release ISO has `-` instead of `~`, such as
+    `SIMP-7.0.0-alpha.3-1.el9`, so that the installer can find the ISO by its
+    label
+
 ### 7.3.0 / 2026-12-10
 - Added
   - `build:auto` accepts install media that `release_mappings.yaml` does not
