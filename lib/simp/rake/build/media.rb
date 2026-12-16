@@ -201,6 +201,59 @@ module Simp::Rake::Build::Media
     end
   end
 
+  # Whether a boot menu in the DVD overlay tarball `tarball` has
+  # `LABEL_PLACEHOLDER`, so that its ISO will also boot from a USB stick
+  def self.usb_boot_tarball?(tarball)
+    require 'open3'
+
+    # tar reports the menus that the overlay doesn't have as errors
+    menus, = Open3.capture2('tar', '-xzOf', tarball, *BOOT_MENUS.map { |menu| "./#{menu}" }, err: File::NULL)
+    menus.include?(LABEL_PLACEHOLDER)
+  end
+
+  # How the install tree `dir` boots with BIOS: `:isolinux` (EL8, EL9),
+  # `:grub2` (EL10), or nil when it doesn't
+  def self.bios_boot(dir)
+    return :isolinux if File.exist?(File.join(dir, 'isolinux', 'isolinux.bin'))
+
+    :grub2 if File.exist?(File.join(dir, 'images', 'eltorito.img'))
+  end
+
+  # Returns the command to make an ISO of the install tree `dir` with
+  # (`xorrisofs` or `mkisofs`). Raises when this host lacks something that the
+  # ISO needs. `usb_boot` is whether it must also boot from a USB stick.
+  def self.iso_command(dir, usb_boot)
+    require 'facter'
+
+    # xorriso's mkisofs emulation; genisoimage isn't in EL9+
+    command = ['xorrisofs', 'mkisofs'].find { |cmd| Facter::Core::Execution.which(cmd) }
+    raise('Error: Could not find xorrisofs or mkisofs. Please install xorriso.') unless command
+
+    bios = bios_boot(dir)
+    unless command == 'xorrisofs'
+      raise('Error: The ISO must be built with xorrisofs to boot from USB. Please install xorriso.') if usb_boot
+      # genisoimage has no --grub2-boot-info
+      raise('Error: The ISO must be built with xorrisofs to boot with GRUB2. Please install xorriso.') if bios == :grub2
+    end
+
+    return command unless usb_boot
+
+    check_boot_code(ISOHYBRID_MBR, 'syslinux') if bios == :isolinux
+    check_boot_code(GRUB2_HYBRID_MBR, 'grub2-pc-modules') if bios == :grub2
+    if File.file?(File.join(dir, 'images', 'efiboot.img')) && !Facter::Core::Execution.which('mcopy')
+      raise('Error: Could not find mcopy to make the ISO bootable from USB. Please install mtools.')
+    end
+
+    command
+  end
+
+  # Raises unless the MBR boot code `mbr`, from `package`, is on this host
+  def self.check_boot_code(mbr, package)
+    return if File.file?(mbr)
+
+    raise("Error: Could not find '#{mbr}' to make the ISO bootable from USB. Please install #{package}.")
+  end
+
   # Copies the UEFI menu of the install tree `dir` into its
   # `images/efiboot.img`. UEFI firmware that boots a USB stick from its
   # partition table reads the menu there, which is otherwise the vendor's.
@@ -249,8 +302,8 @@ module Simp::Rake::Build::Media
   #
   # `-r` makes root own every file. EL8's `xorrisofs` has no `-uid` or `-gid`.
   def self.mkisofs_args(dir, label, output, isohybrid_mbr: nil, grub2_mbr: nil)
-    syslinux = File.exist?(File.join(dir, 'isolinux', 'isolinux.bin'))
-    grub2 = !syslinux && File.exist?(File.join(dir, 'images', 'eltorito.img'))
+    syslinux = bios_boot(dir) == :isolinux
+    grub2 = bios_boot(dir) == :grub2
     uefi = File.exist?(File.join(dir, 'images', 'efiboot.img'))
 
     unless syslinux || grub2 || uefi
@@ -258,10 +311,7 @@ module Simp::Rake::Build::Media
     end
 
     mbr = grub2 ? grub2_mbr : (isohybrid_mbr if syslinux)
-    if mbr && !File.file?(mbr)
-      raise("Error: Could not find '#{mbr}' to make the ISO bootable from USB. " \
-            "Please install #{grub2 ? 'grub2-pc-modules' : 'syslinux'}.")
-    end
+    check_boot_code(mbr, grub2 ? 'grub2-pc-modules' : 'syslinux') if mbr
 
     args = ['-A', label, '-V', label, '-volset', label,
             '-J', '-joliet-long', '-r', '-v', '-c', 'boot.cat']

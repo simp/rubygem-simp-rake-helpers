@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'digest'
+require 'facter'
 require 'fileutils'
 require 'simp/rake/build/media'
 require 'spec_helper'
@@ -289,6 +290,116 @@ describe Simp::Rake::Build::Media do
         expect(described_class.fill_menu_labels(dir, 'SIMP-7')).to eq ['isolinux/isolinux.cfg']
         expect(File.read(File.join(dir, 'isolinux/isolinux.cfg'))).to eq "append inst.ks=hd:LABEL=SIMP-7:/a\nappend inst.ks=hd:LABEL=SIMP-7:/b\n"
         expect(File.read(File.join(dir, 'EFI/BOOT/grub.cfg'))).to eq menus['EFI/BOOT/grub.cfg']
+      end
+    end
+  end
+
+  describe '.usb_boot_tarball?' do
+    def tarball(menus)
+      Dir.mktmpdir do |dir|
+        menus.each do |menu, content|
+          FileUtils.mkdir_p(File.join(dir, 'overlay', File.dirname(menu)))
+          File.write(File.join(dir, 'overlay', menu), content)
+        end
+        file = File.join(dir, 'overlay.tar.gz')
+        system('tar', '-C', File.join(dir, 'overlay'), '-czf', file, '.', exception: true)
+        yield file
+      end
+    end
+
+    ['isolinux/isolinux.cfg', 'EFI/BOOT/grub.cfg', 'boot/grub2/grub.cfg'].each do |menu|
+      it "is true when only #{menu} has the placeholder" do
+        tarball(menu => 'hd:LABEL=@SIMP_ISO_LABEL@', 'ks/min.cfg' => '') { |file| expect(described_class.usb_boot_tarball?(file)).to be true }
+      end
+    end
+
+    it 'is false when no menu has the placeholder' do
+      tarball('EFI/BOOT/grub.cfg' => 'cdrom', 'ks/min.cfg' => '@SIMP_ISO_LABEL@') { |file| expect(described_class.usb_boot_tarball?(file)).to be false }
+    end
+  end
+
+  describe '.iso_command' do
+    around(:each) do |example|
+      Dir.mktmpdir do |dir|
+        @dir = dir
+        example.run
+      end
+    end
+
+    before(:each) do
+      stub_const("#{described_class}::ISOHYBRID_MBR", File.join(@dir, 'isohdpfx.bin'))
+      stub_const("#{described_class}::GRUB2_HYBRID_MBR", File.join(@dir, 'boot_hybrid.img'))
+    end
+
+    def host(*commands)
+      allow(Facter::Core::Execution).to receive(:which) { |cmd| "/usr/bin/#{cmd}" if commands.include?(cmd) }
+    end
+
+    def files(*paths)
+      paths.each do |path|
+        FileUtils.mkdir_p(File.join(@dir, File.dirname(path)))
+        FileUtils.touch(File.join(@dir, path))
+      end
+    end
+
+    it 'prefers xorrisofs' do
+      host('mkisofs', 'xorrisofs')
+      files('isolinux/isolinux.bin')
+      expect(described_class.iso_command(@dir, false)).to eq 'xorrisofs'
+    end
+
+    it 'fails without either command' do
+      host
+      expect { described_class.iso_command(@dir, false) }.to raise_error(%r{Could not find xorrisofs or mkisofs})
+    end
+
+    it 'accepts mkisofs for a DVD-only ISO with isolinux' do
+      host('mkisofs')
+      files('isolinux/isolinux.bin', 'images/efiboot.img')
+      expect(described_class.iso_command(@dir, false)).to eq 'mkisofs'
+    end
+
+    it 'needs xorrisofs for a DVD-only ISO with GRUB2 (EL10)' do
+      host('mkisofs')
+      files('images/eltorito.img', 'images/efiboot.img')
+      expect { described_class.iso_command(@dir, false) }.to raise_error(%r{xorrisofs to boot with GRUB2})
+    end
+
+    it 'does not need the USB tools for a DVD-only ISO' do
+      host('xorrisofs')
+      files('images/eltorito.img', 'images/efiboot.img')
+      expect(described_class.iso_command(@dir, false)).to eq 'xorrisofs'
+    end
+
+    {
+      'isolinux/isolinux.bin' => ['isohdpfx.bin', 'syslinux'],
+      'images/eltorito.img' => ['boot_hybrid.img', 'grub2-pc-modules']
+    }.each do |bios_image, (boot_code, package)|
+      context "with USB boot and #{bios_image}" do
+        before(:each) { files(bios_image, 'images/efiboot.img') }
+
+        it 'accepts a host with everything' do
+          host('xorrisofs', 'mcopy')
+          files(boot_code)
+          expect(described_class.iso_command(@dir, true)).to eq 'xorrisofs'
+        end
+
+        it 'needs xorrisofs' do
+          host('mkisofs', 'mcopy')
+          files(boot_code)
+          expect { described_class.iso_command(@dir, true) }.to raise_error(%r{xorrisofs to boot from USB})
+        end
+
+        it "needs the boot code from #{package}" do
+          host('xorrisofs', 'mcopy')
+          expect { described_class.iso_command(@dir, true) }.to raise_error(%r{#{boot_code}.*install #{package}\.})
+        end
+
+        it 'needs mcopy' do
+          host('xorrisofs')
+          files(boot_code)
+          expect { described_class.iso_command(@dir, true) }.to raise_error(%r{install mtools})
+        end
       end
     end
   end

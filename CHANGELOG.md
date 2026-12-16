@@ -1,4 +1,4 @@
-### 7.5.0 / 2026-12-15
+### 7.5.0 / 2026-12-16
 - Added
   - `iso:build` makes EL10 ISOs that boot with BIOS or UEFI. EL10 media boot
     BIOS with GRUB2 from `images/eltorito.img` and have no isolinux, so the
@@ -7,9 +7,15 @@
     entry. As on EL8 and EL9, the ISO also boots from a USB stick when a boot
     menu in the DVD overlay has `@SIMP_ISO_LABEL@`. It then also has GRUB2
     boot code in its MBR and `images/efiboot.img` as an EFI system partition
-    appended to the ISO. This needs `grub2-pc-modules` on the build host, in
-    place of `syslinux`
+    appended to the ISO. EL10 ISOs need `xorriso` on the build host. USB boot
+    also needs `mtools`, and `grub2-pc-modules` in place of `syslinux`
+- Changed
+  - `iso:build` checks for the tools and boot code that the ISO needs before
+    it copies or prunes packages, instead of in its last step
 - Fixed
+  - `iso:build` fails when the command that makes the ISO fails. It used to
+    ignore that, and went on with an ISO of the same name left from an earlier
+    build if there was one
   - `pkg:build` accepts a DVD overlay that has GRUB2 menus (`boot/grub2` or
     `EFI/BOOT`) instead of `isolinux`, so `build:auto` no longer stops there
     with EL10
