@@ -2,6 +2,7 @@
 
 require 'ruby-progressbar'
 require 'shellwords'
+require 'simp/rake'
 require 'simp/rake/build/constants'
 require 'simp/rake/build/media'
 
@@ -9,6 +10,7 @@ module Simp; end
 module Simp::Rake; end
 
 class Simp::Rake::Build::Unpack < Rake::TaskLib
+  include Simp::Rake
   include Simp::Rake::Build::Constants
 
   def initialize(base_dir)
@@ -28,8 +30,8 @@ class Simp::Rake::Build::Unpack < Rake::TaskLib
     #          directories. Defaults to prompting.
     #        * :targetdir - The parent directory for the to-be-created directory
     #          containing the unpacked ISO. Defaults to the current directory.
-    #        * :isoinfo - The isoinfo executable to use to extract stuff from the ISO.
-    #          Defaults to 'isoinfo'.
+    #        * :isoinfo - The isoinfo (or xorriso) executable to read the ISO with.
+    #          Defaults to 'xorriso', or 'isoinfo' when there is no xorriso.
     #        * :version - optional override for the <version> number (e.g., '7.0' instead of '7')
     #        * :exclude_repos - Don't unpack repos or packages when true
     #
@@ -37,7 +39,6 @@ class Simp::Rake::Build::Unpack < Rake::TaskLib
     task :unpack, [:iso_path, :merge, :targetdir, :isoinfo, :version, :exclude_repos] do |_t, args|
       args.with_defaults(
         :iso_path => '',
-        :isoinfo => 'isoinfo',
         :targetdir => Dir.pwd,
         :merge => false,
         :version => false,
@@ -45,7 +46,6 @@ class Simp::Rake::Build::Unpack < Rake::TaskLib
       )
 
       iso_path      = args.iso_path
-      iso_info      = which(args.isoinfo)
       targetdir     = args.targetdir
       merge         = args.merge
       version       = args.version
@@ -58,8 +58,14 @@ class Simp::Rake::Build::Unpack < Rake::TaskLib
       `file --keep-going #{Shellwords.escape(iso_path)}`.split(':')[1..].to_s.include?('ISO') or
         raise 'Error: The file provided is not a valid ISO.'
 
+      iso_reader = if args.isoinfo.to_s.empty?
+                     Simp::Rake::Build::Media.iso_reader
+                   else
+                     which(args.isoinfo, true)
+                   end
+
       # Identify the media from its .treeinfo
-      treeinfo = Simp::Rake::Build::Media.iso_treeinfo(iso_path, iso_info)
+      treeinfo = Simp::Rake::Build::Media.iso_treeinfo(iso_path, iso_reader)
       baseos = Simp::Rake::Build::Media.baseos(treeinfo && treeinfo['family'])
 
       pieces = File.basename(iso_path, '.iso').split('-')
@@ -105,28 +111,28 @@ class Simp::Rake::Build::Unpack < Rake::TaskLib
       mkdir_p(out_dir)
 
       # Unpack the ISO
-      iso_toc = `#{iso_info} -Rf -i #{Shellwords.escape(iso_path)}`.split("\n")
-      iso_toc.each do |iso_entry|
-        iso_toc.delete(File.dirname(iso_entry))
-      end
+      iso_files = Simp::Rake::Build::Media.iso_files(iso_path, iso_reader)
+      raise "Error: Could not list the files in '#{iso_path}' with #{iso_reader}." if iso_files.empty?
 
-      progress = ProgressBar.create(:title => 'Unpacking', :total => iso_toc.size)
+      progress = ProgressBar.create(:title => 'Unpacking', :total => iso_files.size)
 
-      iso_toc.each do |iso_entry|
-        target = "#{out_dir}#{iso_entry}"
-        unless File.exist?(target)
-          if exclude_repos && target =~ %r{\.rpm$|repodata|repomd.xml}
-            puts "  [exclude_repos] SKIPPING repo/package file: #{target}"
-            next
-          end
-          FileUtils.mkdir_p(File.dirname(target))
-          system("#{iso_info} -R -x #{Shellwords.escape(iso_entry)} -i #{Shellwords.escape(iso_path)} > #{Shellwords.escape(target)}")
+      # Starting the reader once for each file is slow
+      iso_files.each_slice(100) do |iso_entries|
+        targets = iso_entries.to_h { |iso_entry| [iso_entry, "#{out_dir}#{iso_entry}"] }
+        targets.reject! { |_iso_entry, target| File.exist?(target) || File.symlink?(target) }
+        targets.reject! do |_iso_entry, target|
+          next unless exclude_repos && target =~ %r{\.rpm$|repodata|repomd.xml}
+
+          puts "  [exclude_repos] SKIPPING repo/package file: #{target}"
+          true
         end
-        if progress
-          progress.increment
-        else
-          print '#'
+
+        targets.each_value { |target| FileUtils.mkdir_p(File.dirname(target)) }
+        unless targets.empty? || Simp::Rake::Build::Media.extract_iso_files(iso_path, targets, iso_reader)
+          raise "Error: Could not extract files from '#{iso_path}' into '#{out_dir}' with #{iso_reader}."
         end
+
+        progress.progress += iso_entries.size
       end
 
       # The repodata directory needs to exist (but not be copied) for el7 distros

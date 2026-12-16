@@ -33,16 +33,58 @@ describe Simp::Rake::Build::Media do
     end
   end
 
+  describe '.iso_reader' do
+    def host(*commands)
+      allow(Facter::Core::Execution).to receive(:which) { |cmd| "/usr/bin/#{cmd}" if commands.include?(cmd) }
+    end
+
+    it 'prefers xorriso' do
+      host('isoinfo', 'xorriso')
+      expect(described_class.iso_reader).to eq 'xorriso'
+    end
+
+    it 'falls back to isoinfo' do
+      host('isoinfo')
+      expect(described_class.iso_reader).to eq 'isoinfo'
+    end
+
+    it 'fails when the host has neither' do
+      host
+      expect { described_class.iso_reader }.to raise_error(%r{Could not find xorriso or isoinfo})
+    end
+  end
+
+  describe '.isoinfo_files' do
+    it 'lists only the regular files' do
+      listing = <<~LISTING.delete('|')
+
+        Directory listing of /
+        dr-xr-xr-x   1    0    0            2048 Dec 16 2026 [     18 02]  . |
+        dr-xr-xr-x   1    0    0            2048 Dec 16 2026 [     18 02]  .. |
+        -r--r--r--   1    0    0               2 Dec 16 2026 [     34 00]  EULA |
+        dr-xr-xr-x   1    0    0            2048 Dec 16 2026 [     22 02]  empty |
+        lr-xr-xr-x   1    0    0               0 Dec 16 2026 [     32 00]  link -> EULA
+
+        Directory listing of /sp dir/
+        -r--r--r--   1    0    0               2 Dec 16 2026 [1234567 00]  a -> [1 00]  b.rpm |
+      LISTING
+
+      expect(described_class.isoinfo_files(listing)).to eq ['/EULA', '/sp dir/a -> [1 00]  b.rpm']
+    end
+  end
+
   describe '.iso_treeinfo' do
-    it 'returns nil for a file that is not an ISO image' do
-      expect(described_class.iso_treeinfo(__FILE__)).to be_nil
+    ['xorriso', 'isoinfo'].each do |reader|
+      it "returns nil for a file that is not an ISO image, with #{reader}" do
+        expect(described_class.iso_treeinfo(__FILE__, reader)).to be_nil
+      end
+
+      it "returns nil when #{reader} is not available" do
+        expect(described_class.iso_treeinfo(__FILE__, "/nonexistent/#{reader}")).to be_nil
+      end
     end
 
-    it 'returns nil when isoinfo is not available' do
-      expect(described_class.iso_treeinfo(__FILE__, '/nonexistent/isoinfo')).to be_nil
-    end
-
-    iso_tools = ['isoinfo', 'xorrisofs'].all? do |cmd|
+    iso_tools = ['xorriso', 'xorrisofs'].all? do |cmd|
       ENV.fetch('PATH', '').split(File::PATH_SEPARATOR).any? { |dir| File.executable?(File.join(dir, cmd)) }
     end
 
@@ -73,7 +115,7 @@ describe Simp::Rake::Build::Media do
   end
 
   describe '.iso_install_media?' do
-    iso_tools = ['isoinfo', 'xorrisofs'].all? do |cmd|
+    iso_tools = ['xorriso', 'xorrisofs'].all? do |cmd|
       ENV.fetch('PATH', '').split(File::PATH_SEPARATOR).any? { |dir| File.executable?(File.join(dir, cmd)) }
     end
 
@@ -92,7 +134,7 @@ describe Simp::Rake::Build::Media do
     end
 
     it 'is false for a file that is not an ISO image' do
-      expect(described_class.iso_install_media?(__FILE__, ['BaseOS'])).to be false
+      expect(described_class.iso_install_media?(__FILE__, ['BaseOS'], 'xorriso')).to be false
     end
 
     it 'is true when every repository has repodata', if: iso_tools do

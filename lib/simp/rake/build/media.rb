@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'digest'
+require 'shellwords'
 
 module Simp; end
 module Simp::Rake; end
@@ -63,19 +64,93 @@ module Simp::Rake::Build::Media
     ['family', 'version', 'arch'].to_h { |k| [k, h[k]&.strip] }
   end
 
+  # Returns the command to read ISO images with: `xorriso`, or `isoinfo` when
+  # there is no `xorriso`. Raises when this host has neither.
+  def self.iso_reader
+    require 'facter'
+
+    # genisoimage, which has isoinfo, is only in EPEL for EL9+
+    ['xorriso', 'isoinfo'].find { |cmd| Facter::Core::Execution.which(cmd) } or
+      raise('Error: Could not find xorriso or isoinfo to read ISO images. Please install xorriso.')
+  end
+
+  # Returns the arguments that make `xorriso` read the ISO image `iso`. Other
+  # arguments go after them.
+  def self.xorriso_args(iso)
+    ['-no_rc', '-osirrox', 'on', '-indev', "stdio:#{File.expand_path(iso)}"]
+  end
+
+  # Whether `reader` (see `iso_reader`) is `xorriso`, and not `isoinfo`
+  def self.xorriso?(reader)
+    File.basename(reader) == 'xorriso'
+  end
+
+  # Returns the absolute paths of the files in the ISO image `iso`, read with
+  # `reader` (see `iso_reader`). Empty when the image cannot be read.
+  #
+  # Directories and symlinks are left out: `isoinfo` extracts both as empty
+  # files, and an absolute symlink would lead to the build host's own files.
+  def self.iso_files(iso, reader = iso_reader)
+    if xorriso?(reader)
+      command = [reader, *xorriso_args(iso), '-find', '/', '-not', '-type', 'd', '-not', '-type', 'l']
+      # Each path is quoted for the shell
+      return `#{Shellwords.join(command)} 2>/dev/null`.split("\n").flat_map { |line| Shellwords.split(line) }
+    end
+
+    isoinfo_files(`#{Shellwords.join([reader, '-R', '-l', '-i', iso])} 2>/dev/null`)
+  end
+
+  # Returns the absolute paths of the regular files in `listing`, the output
+  # of `isoinfo -l`. It has a heading for each directory, and then a line like
+  # this for each entry, with a space after the name:
+  #
+  #   -r--r--r--   1    0    0               2 Dec 16 2026 [     34 00]  EULA
+  def self.isoinfo_files(listing)
+    dir = nil
+    files = listing.split("\n").filter_map do |line|
+      if (heading = line.match(%r{\ADirectory listing of (/.*)\z}))
+        dir = heading[1]
+        next
+      end
+
+      file = line.match(%r{\A-.*?\[\s*\d+ \d+\]  (.+) \z})
+      "#{dir}#{file[1]}" if file
+    end
+    files.uniq
+  end
+
+  # Extracts files from the ISO image `iso` with `reader` (see `iso_reader`).
+  # `files` maps the path of each in the image to the path to write it to,
+  # in a directory that exists. Returns whether all were extracted.
+  def self.extract_iso_files(iso, files, reader = iso_reader)
+    unless xorriso?(reader)
+      return files.map { |source, target|
+        system(reader, '-R', '-x', source, '-i', iso, out: [target, 'w', 0o666], err: File::NULL)
+      }.all?
+    end
+
+    extract = files.flat_map { |source, target| ['-extract', source, target] }
+    extracted = system(reader, *xorriso_args(iso), *extract, out: File::NULL, err: File::NULL)
+
+    # xorriso restores the modes in the image, which are often read-only
+    targets = files.values.select { |target| File.file?(target) && !File.symlink?(target) }
+    File.chmod(0o666 & ~File.umask, *targets)
+
+    extracted ? true : false
+  end
+
   # Returns the `[general]` family, version and arch (see `read_treeinfo`)
   # and the `repositories` (see `treeinfo_repositories`) of
-  # the `.treeinfo` file in the ISO image `iso`, read with the `isoinfo`
-  # executable. Returns nil when the image has no `.treeinfo` file, or when
-  # the image or its `.treeinfo` file cannot be read.
-  def self.iso_treeinfo(iso, isoinfo = 'isoinfo')
-    require 'shellwords'
+  # the `.treeinfo` file in the ISO image `iso`, read with `reader`
+  # (see `iso_reader`). Returns nil when the image has no `.treeinfo` file, or
+  # when the image or its `.treeinfo` file cannot be read.
+  def self.iso_treeinfo(iso, reader = iso_reader)
     require 'tmpdir'
 
     Dir.mktmpdir do |tmp|
       file = File.join(tmp, 'treeinfo')
-      system("#{isoinfo} -R -x /.treeinfo -i #{Shellwords.escape(iso)} > #{Shellwords.escape(file)} 2>/dev/null")
-      next if File.empty?(file)
+      extract_iso_files(iso, { '/.treeinfo' => file }, reader)
+      next unless File.size?(file)
 
       read_treeinfo(file).merge('repositories' => treeinfo_repositories(file))
     rescue Puppet::Util::IniConfig::IniParseError
@@ -91,10 +166,8 @@ module Simp::Rake::Build::Media
   # `repodata/repomd.xml` must be at the top of the image. Boot-only images
   # and ISOs that SIMP built carry a vendor `.treeinfo` too, and are not
   # install media.
-  def self.iso_install_media?(iso, repositories, isoinfo = 'isoinfo')
-    require 'shellwords'
-
-    toc = `#{isoinfo} -R -f -i #{Shellwords.escape(iso)} 2>/dev/null`.split("\n")
+  def self.iso_install_media?(iso, repositories, reader = iso_reader)
+    toc = iso_files(iso, reader)
     return false if toc.any? { |entry| entry.start_with?('/SimpRepos/') }
 
     repodata = repositories.to_a.map { |repo| "/#{repo}/repodata/repomd.xml" }
@@ -219,16 +292,23 @@ module Simp::Rake::Build::Media
     :grub2 if File.exist?(File.join(dir, 'images', 'eltorito.img'))
   end
 
+  # Returns the command to make ISOs with: `xorrisofs`, or `mkisofs` when
+  # there is no `xorrisofs`. Raises when this host has neither.
+  def self.mkisofs_command
+    require 'facter'
+
+    # xorriso's mkisofs emulation; genisoimage isn't in EL9+
+    ['xorrisofs', 'mkisofs'].find { |cmd| Facter::Core::Execution.which(cmd) } or
+      raise('Error: Could not find xorrisofs or mkisofs. Please install xorriso.')
+  end
+
   # Returns the command to make an ISO of the install tree `dir` with
   # (`xorrisofs` or `mkisofs`). Raises when this host lacks something that the
   # ISO needs. `usb_boot` is whether it must also boot from a USB stick.
   def self.iso_command(dir, usb_boot)
     require 'facter'
 
-    # xorriso's mkisofs emulation; genisoimage isn't in EL9+
-    command = ['xorrisofs', 'mkisofs'].find { |cmd| Facter::Core::Execution.which(cmd) }
-    raise('Error: Could not find xorrisofs or mkisofs. Please install xorriso.') unless command
-
+    command = mkisofs_command
     bios = bios_boot(dir)
     unless command == 'xorrisofs'
       raise('Error: The ISO must be built with xorrisofs to boot from USB. Please install xorriso.') if usb_boot

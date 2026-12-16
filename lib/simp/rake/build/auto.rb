@@ -40,7 +40,7 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
     'gzip',
     'implantisomd5',
     'install',
-    'isoinfo',
+    ['xorriso', 'isoinfo'],
     'm4',
     'make',
     'mkdir',
@@ -328,9 +328,9 @@ class Simp::Rake::Build::Auto < Rake::TaskLib
             end
 
             target_data['isos'].each do |iso|
-              puts "---- rake unpack[#{iso},#{do_merge},#{Dir.pwd},isoinfo,#{target_data['os_version']}#{reposync_only}]"
+              puts "---- rake unpack[#{iso},#{do_merge},#{Dir.pwd},,#{target_data['os_version']}#{reposync_only}]"
               Rake::Task['unpack'].reenable
-              Rake::Task['unpack'].invoke(iso, do_merge, Dir.pwd, 'isoinfo', target_data['os_version'], reposync_only)
+              Rake::Task['unpack'].invoke(iso, do_merge, Dir.pwd, nil, target_data['os_version'], reposync_only)
             end
           else
             puts '#### skipping ISOs unpack (because `SIMP_BUILD_unpack=no`)'
