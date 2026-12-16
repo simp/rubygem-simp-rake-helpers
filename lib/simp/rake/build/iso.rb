@@ -161,6 +161,9 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
               next
             end
 
+            # Stop before the slow steps if this host can't make the ISO
+            Simp::Rake::Build::Media.iso_command(dir, Simp::Rake::Build::Media.usb_boot_tarball?(tball))
+
             mkrepo = (baseosver.split('.').first == '5') ? 'createrepo -s sha -p' : 'createrepo -p'
 
             @simp_dvd_dirs.each do |clean_dir|
@@ -399,27 +402,22 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
             simp_output_name = "SIMP-#{simpver}-#{baseos}-#{baseosver}-#{arch}"
             @simp_output_iso = "#{simp_output_name}.iso"
 
-            # xorriso's mkisofs emulation; genisoimage isn't in EL9+
-            mkisofs = ['xorrisofs', 'mkisofs'].find { |cmd| Facter::Core::Execution.which(cmd) }
-            raise('Error: Could not find xorrisofs or mkisofs. Please install xorriso.') unless mkisofs
-
             # Boot menus that find the media by label can also boot from USB
             label = Simp::Rake::Build::Media.iso_label(simpver)
             usb_boot = !Simp::Rake::Build::Media.fill_menu_labels(dir, label).empty?
 
-            if usb_boot
-              raise('Error: The ISO must be built with xorrisofs to boot from USB. Please install xorriso.') unless mkisofs == 'xorrisofs'
-
-              Simp::Rake::Build::Media.copy_menu_to_efiboot(dir)
-            end
+            mkisofs = Simp::Rake::Build::Media.iso_command(dir, usb_boot)
+            Simp::Rake::Build::Media.copy_menu_to_efiboot(dir) if usb_boot
 
             mkisofs_cmd = [mkisofs] + Simp::Rake::Build::Media.mkisofs_args(
-              dir, label, @simp_output_iso, isohybrid_mbr: (Simp::Rake::Build::Media::ISOHYBRID_MBR if usb_boot)
+              dir, label, @simp_output_iso,
+              isohybrid_mbr: (Simp::Rake::Build::Media::ISOHYBRID_MBR if usb_boot),
+              grub2_mbr: (Simp::Rake::Build::Media::GRUB2_HYBRID_MBR if usb_boot)
             )
 
             $stdout.puts "Running: #{mkisofs_cmd.join(' ')}"
 
-            system(*mkisofs_cmd)
+            raise("Error: #{mkisofs} could not make '#{@simp_output_iso}'") unless system(*mkisofs_cmd)
           end
         end
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'digest'
+require 'facter'
 require 'fileutils'
 require 'simp/rake/build/media'
 require 'spec_helper'
@@ -293,6 +294,116 @@ describe Simp::Rake::Build::Media do
     end
   end
 
+  describe '.usb_boot_tarball?' do
+    def tarball(menus)
+      Dir.mktmpdir do |dir|
+        menus.each do |menu, content|
+          FileUtils.mkdir_p(File.join(dir, 'overlay', File.dirname(menu)))
+          File.write(File.join(dir, 'overlay', menu), content)
+        end
+        file = File.join(dir, 'overlay.tar.gz')
+        system('tar', '-C', File.join(dir, 'overlay'), '-czf', file, '.', exception: true)
+        yield file
+      end
+    end
+
+    ['isolinux/isolinux.cfg', 'EFI/BOOT/grub.cfg', 'boot/grub2/grub.cfg'].each do |menu|
+      it "is true when only #{menu} has the placeholder" do
+        tarball(menu => 'hd:LABEL=@SIMP_ISO_LABEL@', 'ks/min.cfg' => '') { |file| expect(described_class.usb_boot_tarball?(file)).to be true }
+      end
+    end
+
+    it 'is false when no menu has the placeholder' do
+      tarball('EFI/BOOT/grub.cfg' => 'cdrom', 'ks/min.cfg' => '@SIMP_ISO_LABEL@') { |file| expect(described_class.usb_boot_tarball?(file)).to be false }
+    end
+  end
+
+  describe '.iso_command' do
+    around(:each) do |example|
+      Dir.mktmpdir do |dir|
+        @dir = dir
+        example.run
+      end
+    end
+
+    before(:each) do
+      stub_const("#{described_class}::ISOHYBRID_MBR", File.join(@dir, 'isohdpfx.bin'))
+      stub_const("#{described_class}::GRUB2_HYBRID_MBR", File.join(@dir, 'boot_hybrid.img'))
+    end
+
+    def host(*commands)
+      allow(Facter::Core::Execution).to receive(:which) { |cmd| "/usr/bin/#{cmd}" if commands.include?(cmd) }
+    end
+
+    def files(*paths)
+      paths.each do |path|
+        FileUtils.mkdir_p(File.join(@dir, File.dirname(path)))
+        FileUtils.touch(File.join(@dir, path))
+      end
+    end
+
+    it 'prefers xorrisofs' do
+      host('mkisofs', 'xorrisofs')
+      files('isolinux/isolinux.bin')
+      expect(described_class.iso_command(@dir, false)).to eq 'xorrisofs'
+    end
+
+    it 'fails without either command' do
+      host
+      expect { described_class.iso_command(@dir, false) }.to raise_error(%r{Could not find xorrisofs or mkisofs})
+    end
+
+    it 'accepts mkisofs for a DVD-only ISO with isolinux' do
+      host('mkisofs')
+      files('isolinux/isolinux.bin', 'images/efiboot.img')
+      expect(described_class.iso_command(@dir, false)).to eq 'mkisofs'
+    end
+
+    it 'needs xorrisofs for a DVD-only ISO with GRUB2 (EL10)' do
+      host('mkisofs')
+      files('images/eltorito.img', 'images/efiboot.img')
+      expect { described_class.iso_command(@dir, false) }.to raise_error(%r{xorrisofs to boot with GRUB2})
+    end
+
+    it 'does not need the USB tools for a DVD-only ISO' do
+      host('xorrisofs')
+      files('images/eltorito.img', 'images/efiboot.img')
+      expect(described_class.iso_command(@dir, false)).to eq 'xorrisofs'
+    end
+
+    {
+      'isolinux/isolinux.bin' => ['isohdpfx.bin', 'syslinux'],
+      'images/eltorito.img' => ['boot_hybrid.img', 'grub2-pc-modules']
+    }.each do |bios_image, (boot_code, package)|
+      context "with USB boot and #{bios_image}" do
+        before(:each) { files(bios_image, 'images/efiboot.img') }
+
+        it 'accepts a host with everything' do
+          host('xorrisofs', 'mcopy')
+          files(boot_code)
+          expect(described_class.iso_command(@dir, true)).to eq 'xorrisofs'
+        end
+
+        it 'needs xorrisofs' do
+          host('mkisofs', 'mcopy')
+          files(boot_code)
+          expect { described_class.iso_command(@dir, true) }.to raise_error(%r{xorrisofs to boot from USB})
+        end
+
+        it "needs the boot code from #{package}" do
+          host('xorrisofs', 'mcopy')
+          expect { described_class.iso_command(@dir, true) }.to raise_error(%r{#{boot_code}.*install #{package}\.})
+        end
+
+        it 'needs mcopy' do
+          host('xorrisofs')
+          files(boot_code)
+          expect { described_class.iso_command(@dir, true) }.to raise_error(%r{install mtools})
+        end
+      end
+    end
+  end
+
   describe '.copy_menu_to_efiboot' do
     around(:each) do |example|
       Dir.mktmpdir do |dir|
@@ -434,10 +545,101 @@ describe Simp::Rake::Build::Media do
       end
     end
 
-    it 'fails clearly with neither boot image (EL10 media)' do
-      tree('images/eltorito.img') do |dir|
-        expect { described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso') }.to raise_error(%r{neither isolinux/isolinux.bin})
+    it 'fails clearly with no boot image' do
+      tree('images/install.img') do |dir|
+        expect { described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso') }.to raise_error(%r{none of isolinux/isolinux.bin or images/eltorito.img})
       end
+    end
+
+    context 'with EL10 media, which boot BIOS with GRUB2 from images/eltorito.img' do
+      let(:grub2_bios) { ['-b', 'images/eltorito.img', '-no-emul-boot', '-boot-load-size', '4', '-boot-info-table', '--grub2-boot-info'] }
+
+      it 'boots BIOS and UEFI from the images, as DVD only' do
+        tree('images/eltorito.img', 'images/efiboot.img') do |dir|
+          args = described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso')
+          expect(args.each_cons(grub2_bios.size)).to include(grub2_bios)
+          expect(args.each_cons(uefi.size + 1)).to include(['-eltorito-alt-boot'] + uefi)
+          expect(args).not_to include('--grub2-mbr', '-append_partition', '-isohybrid-gpt-basdat')
+          expect(args.last).to eq dir
+        end
+      end
+
+      it 'boots BIOS alone without an alternate boot entry' do
+        tree('images/eltorito.img') do |dir|
+          args = described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso')
+          expect(args.each_cons(grub2_bios.size)).to include(grub2_bios)
+          expect(args).not_to include('-eltorito-alt-boot', '-e')
+        end
+      end
+
+      it 'prefers isolinux when the media have both' do
+        tree('isolinux/isolinux.bin', 'images/eltorito.img') do |dir|
+          expect(described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso')).not_to include('images/eltorito.img')
+        end
+      end
+
+      it 'boots from USB with GRUB2 boot code and an appended EFI partition, in the layout of the vendor media' do
+        tree('images/eltorito.img', 'images/efiboot.img', 'mbr.bin') do |dir|
+          mbr = File.join(dir, 'mbr.bin')
+          args = described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso', isohybrid_mbr: '/none', grub2_mbr: mbr)
+          layout = ['--grub2-mbr', mbr, '--protective-msdos-label', '-partition_cyl_align', 'off', '-partition_offset', '16',
+                    '-append_partition', '2', '28732ac11ff8d211ba4b00a0c93ec93b', File.join(dir, 'images', 'efiboot.img'),
+                    '-appended_part_as_gpt', '-iso_mbr_part_type', 'a2a0d0ebe5b9334487c068b6b72699c7']
+          efi = ['-eltorito-alt-boot', '-e', '--interval:appended_partition_2:all::', '-no-emul-boot']
+          expect(args.each_cons(layout.size)).to include(layout)
+          expect(args.each_cons(grub2_bios.size + efi.size)).to include(grub2_bios + efi)
+          expect(args).not_to include('-isohybrid-mbr', '-isohybrid-gpt-basdat')
+        end
+      end
+
+      it 'boots BIOS from USB without a partition for UEFI when there is no EFI image' do
+        tree('images/eltorito.img', 'mbr.bin') do |dir|
+          args = described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso', grub2_mbr: File.join(dir, 'mbr.bin'))
+          expect(args).to include('--grub2-mbr', '-partition_offset')
+          expect(args).not_to include('-append_partition', '-appended_part_as_gpt')
+        end
+      end
+
+      it 'is not USB bootable with only the syslinux boot code' do
+        tree('images/eltorito.img', 'images/efiboot.img', 'mbr.bin') do |dir|
+          args = described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso', isohybrid_mbr: File.join(dir, 'mbr.bin'))
+          expect(args).not_to include('--grub2-mbr', '-isohybrid-mbr', '-append_partition')
+        end
+      end
+
+      it 'fails clearly when the USB boot code is missing' do
+        tree('images/eltorito.img', 'images/efiboot.img') do |dir|
+          expect { described_class.mkisofs_args(dir, 'SIMP-7.0.0', 'out.iso', grub2_mbr: File.join(dir, 'none')) }
+            .to raise_error(%r{install grub2-pc-modules})
+        end
+      end
+    end
+  end
+
+  describe '.check_overlay' do
+    def overlay(*dirs)
+      Dir.mktmpdir do |dir|
+        dirs.each { |d| FileUtils.mkdir_p(File.join(dir, d)) }
+        yield dir
+      end
+    end
+
+    ['isolinux', 'boot/grub2', 'EFI/BOOT'].each do |menu_dir|
+      it "accepts an overlay with ks and #{menu_dir}" do
+        overlay('ks', menu_dir) { |dir| expect { described_class.check_overlay(dir) }.not_to raise_error }
+      end
+    end
+
+    it 'accepts an EL10 overlay with both GRUB2 menus' do
+      overlay('ks', 'boot/grub2', 'EFI/BOOT') { |dir| expect { described_class.check_overlay(dir) }.not_to raise_error }
+    end
+
+    it 'fails without ks' do
+      overlay('isolinux') { |dir| expect { described_class.check_overlay(dir) }.to raise_error(%r{Unable to find directory '#{dir}/ks'}) }
+    end
+
+    it 'fails without a boot menu directory' do
+      overlay('ks', 'images') { |dir| expect { described_class.check_overlay(dir) }.to raise_error(%r{boot menu directory.*isolinux, boot/grub2, EFI/BOOT}) }
     end
   end
 end
