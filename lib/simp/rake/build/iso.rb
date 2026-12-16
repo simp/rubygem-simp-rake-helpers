@@ -126,7 +126,7 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
         vermap = YAML.load_file(File.join(File.dirname(__FILE__), 'vermap.yaml'))
 
         tarfiles.each do |tball|
-          namepieces = File.basename(tarball, '.tar.gz').split('-')
+          namepieces = File.basename(tball, '.tar.gz').split('-')
 
           # SIMP 6
           if %r{^\d}.match?(namepieces[1])
@@ -422,16 +422,16 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
             $stdout.puts "Running: #{mkisofs_cmd.join(' ')}"
 
             raise("Error: #{mkisofs} could not make '#{@simp_output_iso}'") unless system(*mkisofs_cmd)
+
+            # Embed the validation checksum
+            unless system("implantisomd5 --supported-iso #{@simp_output_iso}")
+              raise("Error: implantisomd5 could not add the checksum to '#{@simp_output_iso}'")
+            end
           end
         end
 
         # If we got here and didn't generate any ISOs, something went horribly wrong
         raise('Error: No ISO was built!') unless @simp_output_iso && File.exist?(@simp_output_iso)
-
-        # Embed the validation checksum
-        unless system("implantisomd5 --supported-iso #{@simp_output_iso}")
-          raise("Error: implantisomd5 could not add the checksum to '#{@simp_output_iso}'")
-        end
       end
 
       #         desc <<-EOM
@@ -453,7 +453,9 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
         Dir.chdir(@base_dir) do
           File.basename(Dir.glob("#{@dvd_dir}/*.tar.gz").first, '.tar.gz') =~ %r{SIMP-DVD-[^-]+-(.+)}
           name = "SIMP-#{::Regexp.last_match(1)}"
-          sh %(mkisofs -uid 0 -gid 0 -D -A #{name} -J -joliet-long -m ".git*" -m "./build/tmp" -m "./build/SRPMS" -m "./build/RPMS" -m "./build/build_keys" -o #{name}.src.iso .)
+          # `-r` makes root own every file. EL8's `xorrisofs` has no `-uid` or `-gid`.
+          mkisofs = Simp::Rake::Build::Media.mkisofs_command
+          sh %(#{mkisofs} -r -D -A #{name} -J -joliet-long -m ".git*" -m "./build/tmp" -m "./build/SRPMS" -m "./build/RPMS" -m "./build/build_keys" -o #{name}.src.iso .)
         end
       end
     end

@@ -12,6 +12,9 @@
 - Changed
   - `iso:build` checks for the tools and boot code that the ISO needs before
     it copies or prunes packages, instead of in its last step
+  - `unpack` and `build:auto` read ISOs with `xorriso`, falling back to
+    `isoinfo`, which EL9 and EL10 have only in EPEL. The `isoinfo` argument of
+    `unpack` still sets the command to use
 - Fixed
   - `iso:build` fails when the command that makes the ISO fails. It used to
     ignore that, and went on with an ISO of the same name left from an earlier
@@ -23,6 +26,14 @@
   - `pkg:build` accepts a DVD overlay that has GRUB2 menus (`boot/grub2` or
     `EFI/BOOT`) instead of `isolinux`, so `build:auto` no longer stops there
     with EL10
+  - `iso:build` with a directory of tarballs reads the SIMP version and base OS
+    from the name of each tarball, instead of from the name of the directory,
+    and adds the media check checksum to every ISO it makes, not just the last
+  - `iso:src` uses `xorrisofs`, falling back to `mkisofs`, so it works on hosts
+    that have no `mkisofs`
+  - `unpack` no longer writes an empty file in place of some directories in the
+    ISO, which made it fail when it got to the files in them
+  - `unpack` fails when it can't list or extract the files in the ISO
 
 ### 7.4.0 / 2026-12-15
 - Added
