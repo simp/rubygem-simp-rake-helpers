@@ -39,6 +39,8 @@ describe Simp::Rake::Build::Unpack do
     File.write(File.join(tree, 'BaseOS', 'repodata', 'repomd.xml'), 'repomd')
     File.write(File.join(tree, 'BaseOS', "it's a $x [1]*.rpm"), 'rpm')
     File.write(File.join(tree, 'EULA'), 'eula')
+    File.symlink('EULA', File.join(tree, 'relative_link'))
+    File.symlink('/etc/passwd', File.join(tree, 'absolute_link'))
 
     iso = File.join(@dir, "it's a dvd.iso")
     system('xorrisofs', '-quiet', '-r', '-o', iso, tree, exception: true, err: File::NULL)
@@ -60,6 +62,12 @@ describe Simp::Rake::Build::Unpack do
         expect(File.read(File.join(out_dir, 'BaseOS', 'repodata', 'repomd.xml'))).to eq 'repomd'
         expect(File.read(File.join(out_dir, '.treeinfo'))).to eq File.read(treeinfo)
         expect(File.stat(File.join(out_dir, 'EULA')).mode & 0o777).to eq(0o666 & ~File.umask)
+      end
+
+      it 'writes nothing in place of empty directories and symlinks' do
+        unpack(make_iso, reader: reader)
+
+        expect(Dir.children(out_dir)).to contain_exactly('.treeinfo', 'BaseOS', 'EULA')
       end
 
       it 'leaves out repositories and packages with exclude_repos' do

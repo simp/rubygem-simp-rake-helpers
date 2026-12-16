@@ -54,6 +54,25 @@ describe Simp::Rake::Build::Media do
     end
   end
 
+  describe '.isoinfo_files' do
+    it 'lists only the regular files' do
+      listing = <<~LISTING.delete('|')
+
+        Directory listing of /
+        dr-xr-xr-x   1    0    0            2048 Dec 16 2026 [     18 02]  . |
+        dr-xr-xr-x   1    0    0            2048 Dec 16 2026 [     18 02]  .. |
+        -r--r--r--   1    0    0               2 Dec 16 2026 [     34 00]  EULA |
+        dr-xr-xr-x   1    0    0            2048 Dec 16 2026 [     22 02]  empty |
+        lr-xr-xr-x   1    0    0               0 Dec 16 2026 [     32 00]  link -> EULA
+
+        Directory listing of /sp dir/
+        -r--r--r--   1    0    0               2 Dec 16 2026 [1234567 00]  a -> [1 00]  b.rpm |
+      LISTING
+
+      expect(described_class.isoinfo_files(listing)).to eq ['/EULA', '/sp dir/a -> [1 00]  b.rpm']
+    end
+  end
+
   describe '.iso_treeinfo' do
     ['xorriso', 'isoinfo'].each do |reader|
       it "returns nil for a file that is not an ISO image, with #{reader}" do

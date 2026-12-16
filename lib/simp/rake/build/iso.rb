@@ -453,9 +453,15 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
         Dir.chdir(@base_dir) do
           File.basename(Dir.glob("#{@dvd_dir}/*.tar.gz").first, '.tar.gz') =~ %r{SIMP-DVD-[^-]+-(.+)}
           name = "SIMP-#{::Regexp.last_match(1)}"
-          # `-r` makes root own every file. EL8's `xorrisofs` has no `-uid` or `-gid`.
           mkisofs = Simp::Rake::Build::Media.mkisofs_command
-          sh %(#{mkisofs} -r -D -A #{name} -J -joliet-long -m ".git*" -m "./build/tmp" -m "./build/SRPMS" -m "./build/RPMS" -m "./build/build_keys" -o #{name}.src.iso .)
+          # Make root own every file, and keep the modes. EL8's `xorrisofs` has no
+          # `-uid` or `-gid`, but takes xorriso's own commands after a `--`.
+          owner_args, owner_commands = if mkisofs == 'xorrisofs'
+                                         ['-R', ' -- -chown_r 0 / -- -chgrp_r 0 / --']
+                                       else
+                                         ['-uid 0 -gid 0', '']
+                                       end
+          sh %(#{mkisofs} #{owner_args} -D -A #{name} -J -joliet-long -m ".git*" -m "./build/tmp" -m "./build/SRPMS" -m "./build/RPMS" -m "./build/build_keys" -o #{name}.src.iso .#{owner_commands})
         end
       end
     end

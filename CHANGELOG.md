@@ -32,7 +32,8 @@
   - `iso:src` uses `xorrisofs`, falling back to `mkisofs`, so it works on hosts
     that have no `mkisofs`
   - `unpack` no longer writes an empty file in place of some directories in the
-    ISO, which made it fail when it got to the files in them
+    ISO, which made it fail when it got to the files in them, or in place of
+    symlinks, which it now leaves out
   - `unpack` fails when it can't list or extract the files in the ISO
 
 ### 7.4.0 / 2026-12-15

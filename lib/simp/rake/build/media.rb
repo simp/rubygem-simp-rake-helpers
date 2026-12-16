@@ -85,18 +85,38 @@ module Simp::Rake::Build::Media
     File.basename(reader) == 'xorriso'
   end
 
-  # Returns the absolute paths of the files in the ISO image `iso`, without
-  # its directories, read with `reader` (see `iso_reader`). Empty when the
-  # image cannot be read.
+  # Returns the absolute paths of the files in the ISO image `iso`, read with
+  # `reader` (see `iso_reader`). Empty when the image cannot be read.
+  #
+  # Directories and symlinks are left out: `isoinfo` extracts both as empty
+  # files, and an absolute symlink would lead to the build host's own files.
   def self.iso_files(iso, reader = iso_reader)
     if xorriso?(reader)
-      command = [reader, *xorriso_args(iso), '-find', '/', '-not', '-type', 'd']
+      command = [reader, *xorriso_args(iso), '-find', '/', '-not', '-type', 'd', '-not', '-type', 'l']
       # Each path is quoted for the shell
       return `#{Shellwords.join(command)} 2>/dev/null`.split("\n").flat_map { |line| Shellwords.split(line) }
     end
 
-    toc = `#{Shellwords.join([reader, '-R', '-f', '-i', iso])} 2>/dev/null`.split("\n")
-    toc - toc.map { |entry| File.dirname(entry) }
+    isoinfo_files(`#{Shellwords.join([reader, '-R', '-l', '-i', iso])} 2>/dev/null`)
+  end
+
+  # Returns the absolute paths of the regular files in `listing`, the output
+  # of `isoinfo -l`. It has a heading for each directory, and then a line like
+  # this for each entry, with a space after the name:
+  #
+  #   -r--r--r--   1    0    0               2 Dec 16 2026 [     34 00]  EULA
+  def self.isoinfo_files(listing)
+    dir = nil
+    files = listing.split("\n").filter_map do |line|
+      if (heading = line.match(%r{\ADirectory listing of (/.*)\z}))
+        dir = heading[1]
+        next
+      end
+
+      file = line.match(%r{\A-.*?\[\s*\d+ \d+\]  (.+) \z})
+      "#{dir}#{file[1]}" if file
+    end
+    files.uniq
   end
 
   # Extracts files from the ISO image `iso` with `reader` (see `iso_reader`).
