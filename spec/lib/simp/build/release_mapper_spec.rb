@@ -113,6 +113,8 @@ describe Simp::Build::ReleaseMapper do
     end
 
     it 'returns nil when unable to detect a known flavor' do
+      # Not every host has a command to read ISOs with
+      allow(Simp::Rake::Build::Media).to receive(:iso_treeinfo).and_return(nil)
       list = [iso_paths['c67-64-1'], iso_paths['c67-64-2']]
 
       expect(mapper.get_flavor(list)).to be_nil
@@ -293,6 +295,7 @@ describe Simp::Build::ReleaseMapper do
     end
 
     it "raises an error when no disks match the target's flavors" do
+      allow(Simp::Rake::Build::Media).to receive(:iso_treeinfo).and_return(nil)
       path_string = [iso_paths['c67-64-1'], iso_paths['c67-64-2']].join(':')
 
       expect { mapper.autoscan_unpack_list(path_string) }.to raise_error(Simp::Build::SIMPBuildException, %r{No flavors for target release})
