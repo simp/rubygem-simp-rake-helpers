@@ -241,10 +241,14 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
               puts
 
               # Only add the ISO modifications
-              system(%(tar --no-same-permissions --exclude="*.rpm" -C #{dir} -xzf #{tball}))
+              unless system(%(tar --no-same-permissions --exclude="*.rpm" -C #{dir} -xzf #{tball}))
+                raise("Error: Could not unpack '#{tball}' into '#{dir}'")
+              end
             else
               # Add the SIMP code and ISO modifications
-              system("tar --no-same-permissions -C #{dir} -xzf #{tball}")
+              unless system("tar --no-same-permissions -C #{dir} -xzf #{tball}")
+                raise("Error: Could not unpack '#{tball}' into '#{dir}'")
+              end
 
               # Pop the SIMP directory from the tarball into the correct spot
               # FIXME: This is a hack
@@ -425,7 +429,9 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
         raise('Error: No ISO was built!') unless @simp_output_iso && File.exist?(@simp_output_iso)
 
         # Embed the validation checksum
-        system("implantisomd5 --supported-iso #{@simp_output_iso}")
+        unless system("implantisomd5 --supported-iso #{@simp_output_iso}")
+          raise("Error: implantisomd5 could not add the checksum to '#{@simp_output_iso}'")
+        end
       end
 
       #         desc <<-EOM
