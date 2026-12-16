@@ -16,6 +16,10 @@
   - `iso:build` fails when the command that makes the ISO fails. It used to
     ignore that, and went on with an ISO of the same name left from an earlier
     build if there was one
+  - `iso:build` fails when `tar` can't unpack the SIMP tarball into the ISO
+    tree, and when `implantisomd5` can't add the checksum to the ISO. It used
+    to ignore both, and made an ISO with missing files or with no checksum for
+    the installer's media check
   - `pkg:build` accepts a DVD overlay that has GRUB2 menus (`boot/grub2` or
     `EFI/BOOT`) instead of `isolinux`, so `build:auto` no longer stops there
     with EL10
