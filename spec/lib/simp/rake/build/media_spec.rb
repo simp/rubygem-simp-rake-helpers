@@ -33,6 +33,66 @@ describe Simp::Rake::Build::Media do
     end
   end
 
+  describe '.media_name' do
+    {
+      'Oracle Linux' => 'OracleLinux',
+      'AlmaLinux' => 'AlmaLinux',
+      'Red Hat Enterprise Linux' => 'RedHatEnterpriseLinux',
+      'CentOS Stream' => 'CentOSStream'
+    }.each do |family, name|
+      it "names #{family} media #{name}" do
+        expect(described_class.media_name(family)).to eq name
+      end
+    end
+
+    it 'returns nil without a family' do
+      expect(described_class.media_name(nil)).to be_nil
+      expect(described_class.media_name(' ')).to be_nil
+    end
+  end
+
+  describe '.media_version' do
+    def media_dir(discinfo)
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, '.discinfo'), discinfo) if discinfo
+        yield dir
+      end
+    end
+
+    it 'takes the full release from .discinfo when .treeinfo has only the major version' do
+      media_dir("1779608566.298802\nAlmaLinux 9.8\nx86_64\nALL\n") do |dir|
+        expect(described_class.media_version(dir, '9')).to eq '9.8'
+      end
+    end
+
+    it 'keeps a .treeinfo version that has a minor version' do
+      media_dir("1779608566.298802\nOracle Linux 9.8.0\nx86_64\n") do |dir|
+        expect(described_class.media_version(dir, '9.8.0')).to eq '9.8.0'
+      end
+    end
+
+    it 'keeps the major version when .discinfo does not extend it' do
+      media_dir("1779608566.298802\nCentOS Stream 9\nx86_64\n") do |dir|
+        expect(described_class.media_version(dir, '9')).to eq '9'
+      end
+      media_dir("1779608566.298802\nAlmaLinux 10.1\nx86_64\n") do |dir|
+        expect(described_class.media_version(dir, '9')).to eq '9'
+      end
+    end
+
+    it 'keeps the major version without .discinfo' do
+      media_dir(nil) do |dir|
+        expect(described_class.media_version(dir, '9')).to eq '9'
+      end
+    end
+
+    it 'returns nil without a version' do
+      media_dir(nil) do |dir|
+        expect(described_class.media_version(dir, nil)).to be_nil
+      end
+    end
+  end
+
   describe '.iso_reader' do
     def host(*commands)
       allow(Facter::Core::Execution).to receive(:which) { |cmd| "/usr/bin/#{cmd}" if commands.include?(cmd) }

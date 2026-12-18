@@ -250,6 +250,29 @@ module Simp::Rake::Build::Media
     'RedHat' if family.to_s.match?(RHEL_FAMILIES)
   end
 
+  # The name of the OS on install media with `.treeinfo` family `family`,
+  # for use in a file name: `Oracle Linux` is `OracleLinux`. Nil when the
+  # family is empty.
+  def self.media_name(family)
+    name = family.to_s.gsub(%r{[^A-Za-z0-9]}, '')
+    name unless name.empty?
+  end
+
+  # The release of the install media unpacked in `dir`, whose `.treeinfo`
+  # gives `version`. Some vendors' `.treeinfo` has only the major version
+  # (AlmaLinux 9.8 says `9`). The second line of `.discinfo` then names the
+  # full release (`AlmaLinux 9.8`), and that is used when it extends
+  # `version`. Otherwise `version` is returned as it is.
+  def self.media_version(dir, version)
+    return version if version.nil? || version.include?('.')
+
+    discinfo = File.join(dir, '.discinfo')
+    return version unless File.file?(discinfo)
+
+    release = File.readlines(discinfo)[1].to_s.split.last.to_s
+    release.start_with?("#{version}.") ? release : version
+  end
+
   # The volume label for an ISO of SIMP `simpver`. The installer finds its
   # media by label, and udev escapes characters such as the `~` of a
   # pre-release version in `/dev/disk/by-label`, so they are replaced with `-`.

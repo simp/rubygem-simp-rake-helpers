@@ -150,8 +150,8 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
             treeinfo  = Simp::Rake::Build::Media.read_treeinfo(file)
             dvd_repos = Simp::Rake::Build::Media.treeinfo_repositories(file)
             arch      = treeinfo['arch'] || '???'
-            baseosver = treeinfo['version'] || '???'
-            baseosver += '.0' if baseosver.count('.') < 1
+            baseosver = Simp::Rake::Build::Media.media_version(dir, treeinfo['version']) || '???'
+            mediaos   = Simp::Rake::Build::Media.media_name(treeinfo['family']) || baseos
 
             # Skip if SIMP version doesn't match target base OS version
             unless Array(vermap[simpver.split('.').first]).include?(baseosver.split('.').first)
@@ -403,7 +403,7 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
 
             # Do some sane chmod'ing and build ISO
             system("chmod -fR u+rwX,g+rX,o=g #{dir}")
-            simp_output_name = "SIMP-#{simpver}-#{baseos}-#{baseosver}-#{arch}"
+            simp_output_name = "SIMP-#{simpver}-#{mediaos}-#{baseosver}-#{arch}"
             @simp_output_iso = "#{simp_output_name}.iso"
 
             # Boot menus that find the media by label can also boot from USB
