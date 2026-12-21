@@ -1,3 +1,13 @@
+### 7.5.1 / 2026-12-18
+- Fixed
+  - `iso:build` names the ISO after the OS on the install media, from the
+    `family` in its `.treeinfo` with the spaces removed
+    (`SIMP-<version>-AlmaLinux-9.8-x86_64.iso`). It used to name every
+    RHEL-compatible ISO `RedHat`, which is the name of the build tree
+  - `iso:build` takes the OS release from the second line of `.discinfo` when
+    `.treeinfo` gives only the major version, as AlmaLinux media do. It used to
+    add `.0` instead, so an ISO built on AlmaLinux 9.8 was named `9.0`
+
 ### 7.5.0 / 2026-12-16
 - Added
   - `iso:build` makes EL10 ISOs that boot with BIOS or UEFI. EL10 media boot
