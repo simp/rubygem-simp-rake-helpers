@@ -1,3 +1,9 @@
+### 7.5.2 / 2026-12-22
+- Changed
+  - `iso:build` stores the installer's kernel and initrd once on ISOs made from
+    EL8 and EL9 media, which have identical copies in `isolinux/` and
+    `images/pxeboot/`. An EL9 ISO is about 240 MB smaller
+
 ### 7.5.1 / 2026-12-18
 - Fixed
   - `iso:build` names the ISO after the OS on the install media, from the

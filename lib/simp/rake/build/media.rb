@@ -374,6 +374,21 @@ module Simp::Rake::Build::Media
     update_treeinfo_checksum(dir, 'images/efiboot.img')
   end
 
+  # Hard-links the installer's kernel and initrd in `isolinux/` of the install
+  # tree `dir` to the copies in `images/pxeboot/`, when they are identical.
+  # EL8 and EL9 media have both, and the ISO holds the data of hard-linked
+  # files only once.
+  def self.link_duplicate_boot_files(dir)
+    ['vmlinuz', 'initrd.img'].each do |name|
+      original = File.join(dir, 'images', 'pxeboot', name)
+      duplicate = File.join(dir, 'isolinux', name)
+      next unless File.file?(original) && File.file?(duplicate)
+      next if File.identical?(original, duplicate) || !FileUtils.compare_file(original, duplicate)
+
+      FileUtils.ln(original, duplicate, force: true)
+    end
+  end
+
   # Updates the sha256 checksum that the `.treeinfo` file of the install tree
   # `dir` lists for `path`, a file in that tree. Does nothing when there is no
   # `.treeinfo` file, or it lists no sha256 checksum for `path`.

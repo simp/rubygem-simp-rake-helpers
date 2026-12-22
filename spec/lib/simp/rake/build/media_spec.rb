@@ -554,6 +554,50 @@ describe Simp::Rake::Build::Media do
     end
   end
 
+  describe '.link_duplicate_boot_files' do
+    around(:each) do |example|
+      Dir.mktmpdir do |dir|
+        @dir = dir
+        FileUtils.mkdir_p([File.join(dir, 'images', 'pxeboot'), File.join(dir, 'isolinux')])
+        example.run
+      end
+    end
+
+    let(:pxeboot) { File.join(@dir, 'images', 'pxeboot', 'initrd.img') }
+    let(:isolinux) { File.join(@dir, 'isolinux', 'initrd.img') }
+
+    it 'links identical files' do
+      [pxeboot, isolinux].each { |f| File.write(f, 'initrd') }
+      described_class.link_duplicate_boot_files(@dir)
+      expect(File.identical?(pxeboot, isolinux)).to be true
+      expect(File.read(isolinux)).to eq 'initrd'
+      expect { described_class.link_duplicate_boot_files(@dir) }.not_to raise_error
+    end
+
+    it 'keeps files that differ' do
+      File.write(pxeboot, 'initrd 1')
+      File.write(isolinux, 'initrd 2')
+      described_class.link_duplicate_boot_files(@dir)
+      expect(File.read(isolinux)).to eq 'initrd 2'
+    end
+
+    it 'does nothing on media without isolinux copies' do
+      File.write(pxeboot, 'initrd')
+      described_class.link_duplicate_boot_files(@dir)
+      expect(File.exist?(isolinux)).to be false
+    end
+
+    it 'makes an ISO that holds the data once', skip: (system('command -v xorrisofs > /dev/null 2>&1') ? false : 'needs xorrisofs') do
+      [pxeboot, isolinux].each { |f| File.write(f, 'x' * 4_000_000) }
+      described_class.link_duplicate_boot_files(@dir)
+      Dir.mktmpdir do |out|
+        iso = File.join(out, 'test.iso')
+        system('xorrisofs', '-quiet', '-J', '-r', '-o', iso, @dir, exception: true, err: File::NULL)
+        expect(File.size(iso)).to be < 6_000_000
+      end
+    end
+  end
+
   describe '.update_treeinfo_checksum' do
     around(:each) do |example|
       Dir.mktmpdir do |dir|
