@@ -412,6 +412,7 @@ class Simp::Rake::Build::Iso < Rake::TaskLib
 
             mkisofs = Simp::Rake::Build::Media.iso_command(dir, usb_boot)
             Simp::Rake::Build::Media.copy_menu_to_efiboot(dir) if usb_boot
+            Simp::Rake::Build::Media.link_duplicate_boot_files(dir)
 
             mkisofs_cmd = [mkisofs] + Simp::Rake::Build::Media.mkisofs_args(
               dir, label, @simp_output_iso,
